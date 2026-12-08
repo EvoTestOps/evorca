@@ -34,6 +34,7 @@ import {
 } from "@evorca/openrca/scoring";
 import {
   agents,
+  logLeadAgents,
   dockerMemoryMiB,
   dockerVersions,
   ensureImage,
@@ -146,6 +147,7 @@ export type EvaluateRequest = {
   readonly resume: string | undefined;
   readonly model: ModelId | undefined;
   readonly effort: Effort | undefined;
+  readonly logLead?: true | undefined;
   readonly budgetUsd: number | undefined;
   readonly taskBudgetUsd: number | undefined;
   readonly apiKey: string | undefined;
@@ -328,6 +330,13 @@ async function evaluateRun(
   const scenarios = resumed === undefined ? request.scenarios : [...resumed.keys()];
   const { jobs: defaultJobs, ...agent } = agents[name];
 
+  const logLead = request.logLead ?? sameAs?.agent.logLead;
+  if (logLead && !logLeadAgents.includes(name)) {
+    console.error(
+      `--loglead applies only to the ${logLeadAgents.join(", ")} agent, and not to ${name}.`,
+    );
+    return false;
+  }
   const modelFlags = [request.model, request.effort, request.budgetUsd, request.taskBudgetUsd];
   if (!agent.needsModel && modelFlags.some((flag) => flag !== undefined)) {
     const flags = "--model, --effort, --budget-usd, and --task-budget-usd";
@@ -371,7 +380,13 @@ async function evaluateRun(
   }
 
   const image = await ensureImage(name, agentsDir);
-  const agentRecord: AgentRecord = { name, ...agent, image: image.tag, imageId: image.id };
+  const agentRecord: AgentRecord = {
+    name,
+    ...agent,
+    ...(logLead ? { logLead } : {}),
+    image: image.tag,
+    imageId: image.id,
+  };
   const modelId = request.model ?? sameAs?.model?.id ?? runDefaults.model;
   const model: ModelSettings | null = agent.needsModel
     ? {
@@ -416,7 +431,7 @@ async function evaluateRun(
   const jobs = request.jobs ?? sameAs?.jobs ?? defaultJobs;
   const git = await gitState(agentsDir);
   const versions = { node: process.version, docker };
-  console.log(`Agent ${name}, image ${image.tag}, ${image.id}`);
+  console.log(`Agent ${name}${logLead ? " with LogLead" : ""}, image ${image.tag}, ${image.id}`);
   console.log(
     series === undefined
       ? `Seed ${seed}. Set EVORCA_SEED=${seed} to repeat this run.`

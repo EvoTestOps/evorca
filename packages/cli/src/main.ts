@@ -99,6 +99,7 @@ const commands = {
       agent,
       runs: flags.runs === undefined ? undefined : parseCount(flags.runs, "--runs"),
       resume,
+      logLead: flags.loglead ? (true as const) : undefined,
       seed: readSeed(),
       rows,
       jobs: flags.jobs === undefined ? undefined : parseCount(flags.jobs, "--jobs"),
@@ -163,7 +164,7 @@ const usage = [
   "       evorca evaluate --benchmark=<benchmark> --agent=<agent> [--scenario=<scenario>...]",
   "                [--runs=<count>] [--rows=[<scenario>:]<row>,...] [--jobs=<count>]",
   "                [--model=<model>] [--effort=<effort>] [--budget-usd=<dollars>]",
-  "                [--task-budget-usd=<dollars>] [--plain]",
+  "                [--task-budget-usd=<dollars>] [--loglead] [--plain]",
   "       evorca evaluate --benchmark=<benchmark> --resume=<run id> [--scenario=<scenario>...]",
   "                [--jobs=<count>] [--budget-usd=<dollars>] [--plain]",
   "       evorca report --benchmark=<benchmark> [--scenario=<scenario>...] <run id>...",
@@ -240,6 +241,7 @@ type Flags = {
   readonly effort?: string | undefined;
   readonly "budget-usd"?: string | undefined;
   readonly "task-budget-usd"?: string | undefined;
+  readonly loglead?: boolean | undefined;
   readonly plain?: boolean | undefined;
 };
 
@@ -260,6 +262,7 @@ function parseCommandLine() {
         effort: { type: "string" },
         "budget-usd": { type: "string" },
         "task-budget-usd": { type: "string" },
+        loglead: { type: "boolean" },
         plain: { type: "boolean" },
       },
     });

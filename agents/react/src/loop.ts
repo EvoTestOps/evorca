@@ -8,7 +8,7 @@
  * the request's automatic breakpoint follows the end of the history.
  *
  * The loop is in one of two phases. While investigating, the model may run
- * commands. A model that ends its turn without a tool call is asked once to
+ * commands and, with LogLead, call its tools, and each such call is one step. A model that ends its turn without a tool call is asked once to
  * submit, and the loop gives up the second time. When the model has made its
  * last allowed tool call, has spent the soft budget, or is past the soft
  * deadline, the loop wraps up: it asks for the answer and refuses commands,
@@ -26,7 +26,8 @@
 import Anthropic, { APIError, PermissionDeniedError } from "@anthropic-ai/sdk";
 import { readAnswer, submitAnswer, type Cause } from "./answer.ts";
 import { describeResult, type BashSession, type CommandEnd } from "./bash.ts";
-import { bash, type Limits, type Prompt } from "./prompt.ts";
+import type { ToolServer } from "./mcp.ts";
+import { bash, logLeadPrefix, type Limits, type Prompt } from "./prompt.ts";
 import { isRecord, type Task } from "./task.ts";
 import { addUsage, costUsd, noUsage, type Prices, type Usage } from "./usage.ts";
 
@@ -119,6 +120,7 @@ export type LoopOptions = {
   readonly prompt: Prompt;
   readonly task: Task;
   readonly shell: BashSession;
+  readonly logLead?: Pick<ToolServer, "call">;
   readonly settings: Settings;
   readonly limits: Limits;
   readonly log: (event: Event) => void;
@@ -145,7 +147,7 @@ const nudge =
 
 /** Runs the loop for one task until it ends, and returns how it ended. */
 export async function investigate(options: LoopOptions): Promise<Outcome> {
-  const { client, prompt, task, shell, settings, limits, log } = options;
+  const { client, prompt, task, shell, logLead, settings, limits, log } = options;
   const now = options.now ?? Date.now;
   const messages: Anthropic.MessageParam[] = [];
   let phase: Phase = { kind: "investigating", nudged: false };
@@ -291,16 +293,23 @@ export async function investigate(options: LoopOptions): Promise<Outcome> {
           output: `Your answer was not accepted:\n${reading.problems.map((problem) => `- ${problem}`).join("\n")}\nCall submit_answer again with a corrected answer.`,
           isError: true,
         };
-      } else if (call.name === bash && phase.kind === "investigating") {
-        step = ++steps;
-        result = await runBash(call.input);
-      } else if (call.name === bash) {
+      } else if (
+        call.name !== bash &&
+        !(logLead !== undefined && call.name.startsWith(logLeadPrefix))
+      ) {
+        result = { output: `There is no tool named ${call.name}.`, isError: true };
+      } else if (phase.kind !== "investigating") {
         result = {
           output: "Not run: you cannot run more commands. Call submit_answer now.",
           isError: true,
         };
+      } else if (call.name === bash || logLead === undefined) {
+        step = ++steps;
+        result = await runBash(call.input);
       } else {
-        result = { output: `There is no tool named ${call.name}.`, isError: true };
+        step = ++steps;
+        const answer = await logLead.call(call.name.slice(logLeadPrefix.length), call.input);
+        result = { output: cutMiddle(answer.output, limits.outputChars), isError: answer.isError };
       }
       log(toolEvent(call, step, result, started, now()));
       results.push({
@@ -326,6 +335,12 @@ export async function investigate(options: LoopOptions): Promise<Outcome> {
       send(results);
     }
   }
+}
+
+function cutMiddle(text: string, chars: number): string {
+  if (text.length <= chars) return text;
+  const half = Math.floor(chars / 2);
+  return `${text.slice(0, half)}\n[${text.length - 2 * half} characters cut]\n${text.slice(-half)}`;
 }
 
 function isBudgetExhausted(error: APIError): boolean {

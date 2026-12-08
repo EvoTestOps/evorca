@@ -6,6 +6,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { afterEach, describe, expect, it } from "vitest";
 import { parsePrediction } from "../../../packages/openrca/src/prediction.ts";
 import { runTask, shellEnvironment, type Config } from "../src/main.ts";
+import type { McpTool, ToolServer } from "../src/mcp.ts";
 import type { Limits } from "../src/prompt.ts";
 import type { Task } from "../src/task.ts";
 import { prices } from "../src/usage.ts";
@@ -29,7 +30,13 @@ const task: Task = {
   candidates: { components: ["os_001", "docker_003"], reasons: ["CPU fault", "network delay"] },
 };
 const sonnet = prices["claude-sonnet-5"] ?? { input: 0, output: 0, cacheWrite: 0, cacheRead: 0 };
-const config: Config = { model: "claude-sonnet-5", prices: sonnet, effort: "high", seed: "7" };
+const config: Config = {
+  logLead: false,
+  model: "claude-sonnet-5",
+  prices: sonnet,
+  effort: "high",
+  seed: "7",
+};
 const limits: Limits = { maxSteps: 50, commandTimeoutSeconds: 10, outputChars: 2_000 };
 const answer = {
   occurrence_datetime: "2020-04-11 00:05:00",
@@ -48,6 +55,14 @@ type Request = {
   readonly [key: string]: unknown;
 };
 
+const peekTool: McpTool = {
+  name: "peek_log_root",
+  description: "Look at a directory without loading it.",
+  inputSchema: { type: "object", properties: { path: { type: "string" } }, required: ["path"] },
+};
+let started = 0;
+let closed = 0;
+
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
@@ -59,6 +74,7 @@ async function run(
     config?: Partial<Config>;
     limits?: Partial<Limits>;
     now?: (mock: MockApi) => number;
+    logLead?: ToolServer["call"];
   } = {},
 ) {
   const mock = await startMockApi(replies);
@@ -77,6 +93,17 @@ async function run(
     shellCwd,
     shellEnv: shellEnvironment({ ...process.env, ANTHROPIC_API_KEY: "secret", EVORCA_MODEL: "x" }),
     limits: { ...limits, ...options.limits },
+    startLogLead: async () => {
+      started += 1;
+      return {
+        instructions: "Start with peek_log_root.",
+        tools: [peekTool],
+        call: options.logLead ?? (async () => ({ output: "", isError: false })),
+        close: () => {
+          closed += 1;
+        },
+      };
+    },
     ...(options.now === undefined ? {} : { now: () => options.now?.(mock) ?? 0 }),
   });
   const read = (file: string) => readFile(join(outDir, file), "utf8");
@@ -181,6 +208,101 @@ describe("the ReAct loop", () => {
       maxTokens: 16000,
       message: { stop_reason: "tool_use", usage: { input_tokens: 3000 } },
     });
+  });
+
+  it("calls a LogLead tool by its own name, counts it as a step, and stops the server at the end", async () => {
+    const calls: unknown[] = [];
+    const before = closed;
+    const result = await run(
+      [
+        message([toolUse("loglead_peek_log_root", { path: "/tmp/logs" })]),
+        message([toolUse("loglead_peek_log_root", { path: "/tmp/long" })]),
+        message([bashCall("echo metrics")]),
+        message([submitCall([answer])]),
+      ],
+      {
+        config: { logLead: true },
+        limits: { outputChars: 20 },
+        logLead: async (name, input) => {
+          calls.push([name, input]);
+          return calls.length === 1
+            ? { output: "3 folders", isError: false }
+            : { output: "a".repeat(15) + "b".repeat(15), isError: true };
+        },
+      },
+    );
+
+    expect(calls).toEqual([
+      ["peek_log_root", { path: "/tmp/logs" }],
+      ["peek_log_root", { path: "/tmp/long" }],
+    ]);
+    expect(lastUserContent(result.requests[1])).toMatchObject([
+      { type: "tool_result", content: "3 folders", is_error: false },
+    ]);
+    expect(lastUserContent(result.requests[2])).toMatchObject([
+      {
+        type: "tool_result",
+        content: `${"a".repeat(10)}\n[10 characters cut]\n${"b".repeat(10)}`,
+        is_error: true,
+      },
+    ]);
+    expect(result.summary).toMatchObject({
+      stopCause: "submitted",
+      logLead: true,
+      steps: 4,
+      stepsByTool: { loglead_peek_log_root: 2, bash: 1, submit_answer: 1 },
+    });
+    expect(closed).toBe(before + 1);
+    expect(result.requests[0]?.tools).toMatchObject([
+      { name: "bash" },
+      { name: "submit_answer" },
+      { name: "loglead_peek_log_root" },
+    ]);
+  });
+
+  it("has no LogLead tool and starts no server without LogLead", async () => {
+    const before = started;
+    const result = await run([
+      message([toolUse("loglead_peek_log_root", { path: "/tmp/logs" })]),
+      message([submitCall([answer])]),
+    ]);
+
+    expect(started).toBe(before);
+    expect(result.requests[0]?.tools).toHaveLength(2);
+    expect(lastUserContent(result.requests[1])).toMatchObject([
+      {
+        type: "tool_result",
+        content: "There is no tool named loglead_peek_log_root.",
+        is_error: true,
+      },
+    ]);
+    expect(result.summary).toMatchObject({ logLead: false, steps: 1 });
+  });
+
+  it("refuses a LogLead call once it wraps up", async () => {
+    const calls: string[] = [];
+    const result = await run(
+      [
+        message([bashCall("echo one")]),
+        message([toolUse("loglead_peek_log_root", { path: "/tmp/logs" })]),
+        message([submitCall([answer])]),
+      ],
+      {
+        config: { logLead: true },
+        limits: { maxSteps: 1 },
+        logLead: async (name) => {
+          calls.push(name);
+          return { output: "", isError: false };
+        },
+      },
+    );
+
+    expect(calls).toEqual([]);
+    expect(lastUserContent(result.requests[2])).toMatchObject([
+      { type: "tool_result", content: expect.stringContaining("Not run"), is_error: true },
+      { type: "text" },
+    ]);
+    expect(result.summary.steps).toBe(2);
   });
 
   it("sends the same system prompt and tools every turn and only appends to the history", async () => {

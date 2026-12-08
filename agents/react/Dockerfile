@@ -9,6 +9,6 @@ ENV PATH=/opt/venv/bin:$PATH HOME=/tmp PYTHONDONTWRITEBYTECODE=1
 WORKDIR /agent
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund && npm cache clean --force
-COPY background.json ./
+COPY background.json log_root.py ./
 COPY src/ ./src/
 ENTRYPOINT ["node", "src/main.ts"]

@@ -44,9 +44,14 @@ export type ModelSettings = {
   };
 };
 
-/** The agent of a run: its entry in the agents table, its name, and its image. */
+/**
+ * The agent of a run: its entry in the agents table, its name, and its image.
+ * `logLead` is present if the run gives the model the LogLead tools, so a run
+ * with them and a run without them have different agents.
+ */
 export type AgentRecord = Omit<Agent, "jobs"> & {
   readonly name: AgentName;
+  readonly logLead?: true;
   readonly image: string;
   readonly imageId: string;
 };

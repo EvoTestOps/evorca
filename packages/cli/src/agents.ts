@@ -83,6 +83,12 @@ export const agents = {
 /** The name of an agent, such as `random`. */
 export type AgentName = keyof typeof agents;
 
+/**
+ * The agents that can give the model the tools of the LogLead MCP server,
+ * which `evorca evaluate --loglead` asks for.
+ */
+export const logLeadAgents: readonly AgentName[] = ["react"];
+
 /** An agent's image: a tag that names the hash of the agent's folder, and the Docker image ID. */
 export type AgentImage = { readonly tag: string; readonly id: string };
 
@@ -158,14 +164,16 @@ export type ModelAccess = {
 
 /**
  * One task's container. `runId` labels it, `image` is an image ID, and
- * `taskDir` holds the task's `task.json`. `model` is undefined unless the agent
- * calls a model. `runContainer` creates the task's `out/` folder in `taskDir`.
+ * `taskDir` holds the task's `task.json`. `agent.logLead` gives the model the
+ * LogLead tools. `model` is undefined unless the agent calls a model. `runContainer` creates the task's `out/` folder in `taskDir`.
  */
 export type TaskContainer = {
   readonly runId: string;
   readonly name: string;
   readonly image: string;
-  readonly agent: Pick<Agent, "needsTelemetry" | "timeoutSeconds" | "resources">;
+  readonly agent: Pick<Agent, "needsTelemetry" | "timeoutSeconds" | "resources"> & {
+    readonly logLead?: true;
+  };
   readonly taskDir: string;
   readonly dataDir: string;
   readonly scenario: OpenRcaScenario;
@@ -181,6 +189,7 @@ export type TaskContainer = {
  * telemetry, it gets `<dataDir>/<scenario>/telemetry/` at `/data`, read-only.
  * The seed is in `EVORCA_SEED`, the agent's timeout in
  * `EVORCA_TASK_TIMEOUT_SECONDS`, and the `evorca.run` label holds the run ID.
+ * With `agent.logLead`, `EVORCA_LOGLEAD` is `1`.
  *
  * Without `model`, the container has no network. With `model`, it joins the
  * task's network, and its environment holds the proxy's URL in
@@ -193,6 +202,7 @@ export function dockerRunArgs(container: TaskContainer): string[] {
   const env = [
     `EVORCA_SEED=${seed}`,
     `EVORCA_TASK_TIMEOUT_SECONDS=${agent.timeoutSeconds}`,
+    ...(agent.logLead ? ["EVORCA_LOGLEAD=1"] : []),
     ...(model === undefined
       ? []
       : [

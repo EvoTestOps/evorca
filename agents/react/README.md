@@ -8,6 +8,8 @@ The `react` agent, the baseline of an evorca evaluation. Claude investigates the
 - Giving the model the same domain knowledge that RCA-Agent, OpenRCA's published baseline, gives its model. `background.json` holds it, and a script makes it from RCA-Agent's prompts at the pinned OpenRCA commit.
 - Recording each task for analysis. The agent writes every model response and every tool call as it happens, and a summary of the steps, the tokens, and the cost.
 
+- Optionally, giving the model the tools of the [LogLead](https://github.com/EvoTestOps/LogLead) MCP server for log analysis, as [LogLead](#loglead) describes.
+
 ## Non-goals
 
 - Domain hints beyond RCA-Agent's prompt. The prompt is not tuned on the answer keys, and the agent never reads `query.csv` or `record.csv`.
@@ -34,6 +36,7 @@ The environment:
 | `EVORCA_EFFORT`               | `low`, `medium`, `high`, `xhigh`, or `max`. The default is `high`.                    |
 | `EVORCA_TASK_BUDGET_USD`      | Optional. At 80% of this cost, the agent asks the model for its answer.               |
 | `EVORCA_TASK_TIMEOUT_SECONDS` | Optional. At 80% of this time, the agent asks the model for its answer.               |
+| `EVORCA_LOGLEAD`              | Optional. `1` gives the model the LogLead tools. Unset leaves them out.               |
 | `EVORCA_SEED`                 | Recorded in the summary. The model takes no seed, so two runs can answer differently. |
 
 The bash session gets the same environment without the `ANTHROPIC_` and `EVORCA_` variables.
@@ -45,6 +48,18 @@ The agent writes three files to `/out`:
 - `summary.json`, how the task ended (`stopCause`), whether the answer was submitted, the steps, the token usage, the estimated cost, the model, the effort, and the SHA-256 of the system prompt and the tools.
 
 The process exits with 0 whenever the loop ends, with or without an answer. It exits with 1 only if the agent itself fails.
+
+## LogLead
+
+With `EVORCA_LOGLEAD=1`, which `evorca evaluate --loglead` sets, the agent starts `loglead-mcp` in the container for each task and talks to it over its standard input and output.
+
+- The model gets every tool of the server, each under its own name after `loglead_`, such as `loglead_open_log_root`. A LogLead call counts as one tool call.
+- The system prompt tells the model to analyse logs with LogLead and not with bash, and includes the server's own guide to its tools. Nothing enforces the instruction, because whether the model complies is what such a run measures.
+- OpenRCA keeps a day's logs in CSV files, and LogLead compares folders of plain log files. `/agent/log_root.py` writes the period the model asks for as one folder per time slice, with one file per component and log name. It writes at most 300 MB, because `/tmp` counts toward the container's memory.
+- `stepsByTool` in `summary.json` counts the tool calls by tool, and `logLead` says whether the model had the tools.
+- A call that takes longer than the command timeout stops the server. The next call starts it again, without what earlier calls loaded.
+
+Without `EVORCA_LOGLEAD`, the system prompt and the tools are the same bytes as before LogLead was added, and no server starts. `telecom` has no logs, so LogLead adds nothing there but the cost of its tool descriptions.
 
 ## The loop
 

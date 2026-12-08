@@ -1,11 +1,21 @@
 import { describe, expect, it } from "vitest";
 import { openRcaCandidates } from "../../../packages/openrca/src/candidates.ts";
 import json from "../background.json" with { type: "json" };
-import { buildPrompt, type Background, type Limits } from "../src/prompt.ts";
+import { buildPrompt, type Background, type Limits, type LogLead } from "../src/prompt.ts";
 import type { Task } from "../src/task.ts";
 
 const background: Background = json;
 const limits: Limits = { maxSteps: 50, commandTimeoutSeconds: 120, outputChars: 16_000 };
+const logLead: LogLead = {
+  instructions: "Start with peek_log_root.",
+  tools: [
+    {
+      name: "peek_log_root",
+      description: "Look at a directory without loading it.",
+      inputSchema: { type: "object", properties: { path: { type: "string" } }, required: ["path"] },
+    },
+  ],
+};
 const candidates: Readonly<Record<string, Task["candidates"]>> = openRcaCandidates;
 
 const task: Task = {
@@ -98,5 +108,32 @@ describe("buildPrompt", () => {
 
   it("throws for a scenario without a background", () => {
     expect(() => buildPrompt({ ...task, scenario: "nowhere" }, background, limits)).toThrow();
+  });
+
+  it("offers the LogLead tools under their prefix, with LogLead's guide in the system prompt", () => {
+    const { system, tools } = buildPrompt(task, background, limits, logLead);
+
+    expect(tools.map((tool) => ("name" in tool ? tool.name : undefined))).toEqual([
+      "bash",
+      "submit_answer",
+      "loglead_peek_log_root",
+    ]);
+    expect(tools[2]).toMatchObject({
+      description: "Look at a directory without loading it.",
+      input_schema: { type: "object", required: ["path"] },
+    });
+    expect(system).toContain("Do not search or read the log files with bash");
+    expect(system).toContain("python3 /agent/log_root.py --day /data/<date>");
+    expect(system).toContain("Start with peek_log_root.");
+  });
+
+  it("leaves no trace of LogLead in the prompt without it", () => {
+    const without = buildPrompt(task, background, limits);
+    const withLogLead = buildPrompt(task, background, limits, logLead);
+
+    expect(without.tools).toHaveLength(2);
+    expect(without.system).not.toMatch(/loglead/i);
+    expect(without.sha256).toBe("b43ed1ece461b33f9207e18bf82ea9f402d6d8afdbcd2db9199ca48b9ac2012b");
+    expect(withLogLead.sha256).not.toBe(without.sha256);
   });
 });

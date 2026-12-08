@@ -113,6 +113,18 @@ describe("dockerRunArgs", () => {
       expect(valuesOf(args, "--user")).toEqual(["65534:65534"]);
     });
 
+    it("sets EVORCA_LOGLEAD only for an agent with LogLead", () => {
+      const without = dockerRunArgs({ ...container, agent: agents.react, model });
+      const withLogLead = dockerRunArgs({
+        ...container,
+        agent: { ...agents.react, logLead: true },
+        model,
+      });
+
+      expect(without.join(" ")).not.toContain("EVORCA_LOGLEAD");
+      expect(valuesOf(withLogLead, "--env")).toContain("EVORCA_LOGLEAD=1");
+    });
+
     it("tells the react agent its one-hour timeout", () => {
       const args = dockerRunArgs({ ...container, agent: agents.react, model });
 
