@@ -41,7 +41,7 @@ evorca watch --benchmark=<benchmark> [--scenario=<scenario>...] [<run ID>]
 - Without arguments, `evorca` opens the [interactive shell](#use-the-shell).
 - `--benchmark` is required. The only benchmark is `openrca`.
 - `--scenario` names one scenario and can repeat. Without it, the command uses every scenario of the benchmark. The `openrca` scenarios are `bank`, `telecom`, `market-cloudbed-1`, and `market-cloudbed-2`.
-- `--agent` is required by `evorca evaluate`, unless it resumes a run. The agents are `random` and [`react`](../../agents/react/README.md).
+- `--agent` is required by `evorca evaluate`, unless it resumes a run. The agents are `random`, [`react`](../../agents/react/README.md), and [`loglead`](../../agents/loglead/README.md).
 - `--archive` names a dataset archive on disk and can repeat. `evorca fetch` and `evorca reproduce` read the files of that archive from disk instead of downloading them, and check them in the same way. See [Fetch a scenario](#fetch-a-scenario).
 - `--runs` sets how many complete runs `evorca evaluate` makes, one after another, with the same settings. Without it, the command makes one run. See [Repeat a run](#repeat-a-run).
 - `--rows` limits `evorca evaluate` to some rows of each scenario's `query.csv`, counted from 0, such as `--rows=0,7,21` for a pilot. Without it, the command runs every task. It can repeat, and a value that starts with a scenario, such as `--rows=bank:3,4`, gives the rows of that scenario only. So `--rows=0,7 --rows=bank:3,4` runs rows 0 and 7 of each scenario but `bank`, and rows 3 and 4 of `bank`. The values for one scenario add up, so `--rows=bank:3 --rows=bank:4` also runs rows 3 and 4 of `bank`.
@@ -385,7 +385,7 @@ The container of a task sees:
 - `EVORCA_SEED`, the seed of the run, and `EVORCA_TASK_TIMEOUT_SECONDS`, the agent's `timeoutSeconds`.
 - If the agent needs a model, `ANTHROPIC_BASE_URL`, the URL of the model proxy, and `ANTHROPIC_API_KEY`, a token that the proxy accepts only while the task runs. The token is never the real API key. `EVORCA_MODEL` and `EVORCA_EFFORT` name the run's model and effort, and `EVORCA_TASK_BUDGET_USD` gives the task's budget.
 
-An agent without `needsModel` gets no network. Every container has a read-only root file system. It runs as user `65534:65534` with no Linux capabilities and `no-new-privileges`, and it gets the memory, CPUs, and processes of the agent's `resources`. The `random` agent gets 1024 MiB of memory, a 64 MiB `/tmp`, one CPU, and at most 128 processes, and it runs one task at a time. The `react` agent gets 3072 MiB, a 1024 MiB `/tmp`, two CPUs, and 256 processes for an hour, and it runs two tasks at a time, so their 6 GiB fit in a Docker machine of 8 GB. Each container carries the label `evorca.run=<run ID>`.
+An agent without `needsModel` gets no network. Every container has a read-only root file system. It runs as user `65534:65534` with no Linux capabilities and `no-new-privileges`, and it gets the memory, CPUs, and processes of the agent's `resources`. The `random` agent gets 1024 MiB of memory, a 64 MiB `/tmp`, one CPU, and at most 128 processes, and it runs one task at a time. The `react` agent gets 3072 MiB, a 1024 MiB `/tmp`, two CPUs, and 256 processes for an hour, and it runs two tasks at a time, so their 6 GiB fit in a Docker machine of 8 GB. The `loglead` agent gets the same as `react`. Each container carries the label `evorca.run=<run ID>`.
 
 Each task ends with one outcome. Only `answered` scores the agent's answer. Every other outcome scores the empty prediction `{}`, which scores 0.
 

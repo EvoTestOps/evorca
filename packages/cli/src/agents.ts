@@ -70,6 +70,14 @@ export const agents = {
     resources: { memoryMiB: 3072, tmpMiB: 1024, cpus: 2, pids: 256 },
     jobs: 2,
   },
+  loglead: {
+    seesCandidates: true,
+    needsTelemetry: true,
+    needsModel: true,
+    timeoutSeconds: 3600,
+    resources: { memoryMiB: 3072, tmpMiB: 1024, cpus: 2, pids: 256 },
+    jobs: 2,
+  },
 } satisfies Record<string, Agent>;
 
 /** The name of an agent, such as `random`. */
