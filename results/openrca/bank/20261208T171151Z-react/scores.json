@@ -1,0 +1,236 @@
+{
+  "summary": {
+    "easy": {
+      "tasks": 23,
+      "strict": 0.6956521739130435,
+      "partial": 0.717391304347826
+    },
+    "middle": {
+      "tasks": 16,
+      "strict": 0.5625,
+      "partial": 0.765625
+    },
+    "hard": {
+      "tasks": 3,
+      "strict": 0,
+      "partial": 0.22333333333333336
+    },
+    "total": {
+      "tasks": 42,
+      "strict": 0.5952380952380952,
+      "partial": 0.7004761904761905
+    }
+  },
+  "scores": [
+    {
+      "row": 77,
+      "taskIndex": "task_3",
+      "score": 1
+    },
+    {
+      "row": 78,
+      "taskIndex": "task_4",
+      "score": 1
+    },
+    {
+      "row": 79,
+      "taskIndex": "task_5",
+      "score": 0.5
+    },
+    {
+      "row": 80,
+      "taskIndex": "task_4",
+      "score": 1
+    },
+    {
+      "row": 81,
+      "taskIndex": "task_1",
+      "score": 1
+    },
+    {
+      "row": 82,
+      "taskIndex": "task_2",
+      "score": 1
+    },
+    {
+      "row": 83,
+      "taskIndex": "task_2",
+      "score": 1
+    },
+    {
+      "row": 84,
+      "taskIndex": "task_1",
+      "score": 1
+    },
+    {
+      "row": 85,
+      "taskIndex": "task_3",
+      "score": 1
+    },
+    {
+      "row": 86,
+      "taskIndex": "task_1",
+      "score": 1
+    },
+    {
+      "row": 87,
+      "taskIndex": "task_5",
+      "score": 0.5
+    },
+    {
+      "row": 88,
+      "taskIndex": "task_5",
+      "score": 1
+    },
+    {
+      "row": 89,
+      "taskIndex": "task_2",
+      "score": 1
+    },
+    {
+      "row": 90,
+      "taskIndex": "task_5",
+      "score": 1
+    },
+    {
+      "row": 91,
+      "taskIndex": "task_2",
+      "score": 1
+    },
+    {
+      "row": 92,
+      "taskIndex": "task_1",
+      "score": 0
+    },
+    {
+      "row": 93,
+      "taskIndex": "task_1",
+      "score": 0.5
+    },
+    {
+      "row": 94,
+      "taskIndex": "task_1",
+      "score": 0
+    },
+    {
+      "row": 95,
+      "taskIndex": "task_1",
+      "score": 1
+    },
+    {
+      "row": 96,
+      "taskIndex": "task_7",
+      "score": 0
+    },
+    {
+      "row": 97,
+      "taskIndex": "task_3",
+      "score": 1
+    },
+    {
+      "row": 98,
+      "taskIndex": "task_2",
+      "score": 1
+    },
+    {
+      "row": 99,
+      "taskIndex": "task_3",
+      "score": 1
+    },
+    {
+      "row": 100,
+      "taskIndex": "task_6",
+      "score": 1
+    },
+    {
+      "row": 101,
+      "taskIndex": "task_4",
+      "score": 0
+    },
+    {
+      "row": 102,
+      "taskIndex": "task_2",
+      "score": 0
+    },
+    {
+      "row": 103,
+      "taskIndex": "task_5",
+      "score": 0.75
+    },
+    {
+      "row": 104,
+      "taskIndex": "task_2",
+      "score": 0
+    },
+    {
+      "row": 105,
+      "taskIndex": "task_6",
+      "score": 1
+    },
+    {
+      "row": 106,
+      "taskIndex": "task_4",
+      "score": 0.5
+    },
+    {
+      "row": 107,
+      "taskIndex": "task_2",
+      "score": 0
+    },
+    {
+      "row": 108,
+      "taskIndex": "task_7",
+      "score": 0.67
+    },
+    {
+      "row": 109,
+      "taskIndex": "task_4",
+      "score": 0.5
+    },
+    {
+      "row": 110,
+      "taskIndex": "task_7",
+      "score": 0
+    },
+    {
+      "row": 111,
+      "taskIndex": "task_4",
+      "score": 0.5
+    },
+    {
+      "row": 112,
+      "taskIndex": "task_2",
+      "score": 0
+    },
+    {
+      "row": 113,
+      "taskIndex": "task_1",
+      "score": 1
+    },
+    {
+      "row": 114,
+      "taskIndex": "task_1",
+      "score": 1
+    },
+    {
+      "row": 115,
+      "taskIndex": "task_6",
+      "score": 1
+    },
+    {
+      "row": 116,
+      "taskIndex": "task_4",
+      "score": 1
+    },
+    {
+      "row": 117,
+      "taskIndex": "task_3",
+      "score": 1
+    },
+    {
+      "row": 118,
+      "taskIndex": "task_4",
+      "score": 1
+    }
+  ]
+}

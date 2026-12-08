@@ -32,6 +32,23 @@ The tables are the output of `evorca report`. Do not edit them by hand.
 
 For comparison, RCA-Agent with Claude 3.5 Sonnet scores 23.53% strict and 28.08% partial on the same 51 tasks, as [`evorca reproduce`](../../../packages/openrca/README.md#reproduce-the-archive-scores) checks. The model and the agent loop both differ from RCA-Agent's, and these runs do not separate the two effects.
 
+## One more `react` run, of 2026-12-08
+
+`20261208T080435Z-react` is the `telecom` part of a pass over all four scenarios, at evorca commit `fd1c807`, with the same image, model, and effort as the six runs above. It is not in their tables.
+
+| Accuracy (%)   | Tasks | Value |
+| -------------- | ----: | ----: |
+| easy strict    |    24 | 41.67 |
+| easy partial   |    24 | 41.67 |
+| middle strict  |    18 | 44.44 |
+| middle partial |    18 | 58.33 |
+| hard strict    |     9 | 33.33 |
+| hard partial   |     9 | 70.44 |
+| total strict   |    51 | 41.18 |
+| total partial  |    51 | 52.63 |
+
+The run made 1,469 requests and cost $22.0056. `evorca report --benchmark=openrca --scenario=telecom 20261208T080435Z-react` prints these numbers. The run was resumed several times, so its wall time is not a measure of how long the tasks took.
+
 ## Print the tables again
 
 `evorca report` reads runs from `data/runs/`, which git ignores. From the repository root, copy the runs there, then name them:

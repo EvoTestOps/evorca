@@ -1,0 +1,1194 @@
+{
+  "runId": "20261208T080435Z-react",
+  "benchmark": "openrca",
+  "scenario": "telecom",
+  "agent": {
+    "name": "react",
+    "seesCandidates": true,
+    "needsTelemetry": true,
+    "needsModel": true,
+    "timeoutSeconds": 3600,
+    "resources": {
+      "memoryMiB": 3072,
+      "tmpMiB": 1024,
+      "cpus": 2,
+      "pids": 256
+    },
+    "image": "evorca-agent-react:05c0a85526c3",
+    "imageId": "sha256:a1458e561806b1c64d26403d63c5924401b26c3012251eb0836e905a3468380e"
+  },
+  "seed": 2803115277,
+  "rows": null,
+  "model": {
+    "id": "claude-sonnet-5",
+    "effort": "high",
+    "taskBudgetUsd": 2,
+    "upstreamUrl": "https://api.anthropic.com",
+    "prices": {
+      "table": "anthropic-2026-11-17",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "checkedAt": "2026-11-17",
+      "usdPerMTok": {
+        "input": 2,
+        "output": 10,
+        "cacheWrite5m": 2.5,
+        "cacheWrite1h": 4,
+        "cacheRead": 0.2
+      }
+    }
+  },
+  "budgetUsd": 300,
+  "jobs": 2,
+  "git": {
+    "commit": "fd1c8073d001f4365db0b3c4b56b515ad086c015",
+    "dirty": false
+  },
+  "pinnedInputs": {
+    "repository": "https://github.com/microsoft/OpenRCA.git",
+    "commit": "2a481ae63cb045c3eadbeca9eddaa10ec1151979",
+    "driveArchives": {
+      "Bank": {
+        "driveId": "1enBrdPT3wLG94ITGbSOwUFg9fkLR-16R",
+        "bytes": 2829139841,
+        "url": "https://drive.usercontent.google.com/download?id=1enBrdPT3wLG94ITGbSOwUFg9fkLR-16R&export=download&confirm=t"
+      },
+      "Telecom": {
+        "driveId": "1cyOKpqyAP4fy-QiJ6a_cKuwR7D46zyVe",
+        "bytes": 3071992930,
+        "url": "https://drive.usercontent.google.com/download?id=1cyOKpqyAP4fy-QiJ6a_cKuwR7D46zyVe&export=download&confirm=t"
+      },
+      "Market": {
+        "driveId": "1aDbqFHhYGgywLDfq54O7Ln8wgiv-BqGJ",
+        "bytes": 2865427796,
+        "url": "https://drive.usercontent.google.com/download?id=1aDbqFHhYGgywLDfq54O7Ln8wgiv-BqGJ&export=download&confirm=t"
+      }
+    },
+    "answerKeySha256": {
+      "Bank/query.csv": "605d3b5c863928caf1611d97858379765858595e150efad2f77d2f733774f588",
+      "Bank/record.csv": "eea788a8c6d07d5d9567067d1e740fe71f3221d8357f0e12e1c643c42cbd15f7",
+      "Telecom/query.csv": "c2726ea18183a05c83dfb22796d20cb7a371ce4db51ce3da3fda3f6e793735b5",
+      "Telecom/record.csv": "a98aa504db6604d6008dc815d3a30babb96caedc199bffcaf70b6677da2f65e2",
+      "Market/cloudbed-1/query.csv": "3512ba2d72648f251e7e01733f079c492a4ff573de557a0223ea538bd9c06742",
+      "Market/cloudbed-1/record.csv": "6246b65915ecaa948037875a149a3d50afdc730371c8b4e3785799995d589324",
+      "Market/cloudbed-2/query.csv": "140300e5edfe287a60944dedeaed08291c298bcc672a070a0630b2835f5a5aee",
+      "Market/cloudbed-2/record.csv": "b12d8c91518cf31e10fdce3ce2e6d38fe259013b73ed9460635022afc12f6162"
+    }
+  },
+  "versions": {
+    "node": "v26.13.1",
+    "docker": {
+      "client": "28.2.2",
+      "server": "28.2.2"
+    }
+  },
+  "startedAt": "2026-12-08T08:04:35.301Z",
+  "resumes": [
+    {
+      "startedAt": "2026-12-08T08:05:39.548Z",
+      "git": {
+        "commit": "fd1c8073d001f4365db0b3c4b56b515ad086c015",
+        "dirty": false
+      },
+      "versions": {
+        "node": "v26.13.1",
+        "docker": {
+          "client": "28.2.2",
+          "server": "28.2.2"
+        }
+      }
+    },
+    {
+      "startedAt": "2026-12-08T08:48:40.648Z",
+      "git": {
+        "commit": "fd1c8073d001f4365db0b3c4b56b515ad086c015",
+        "dirty": false
+      },
+      "versions": {
+        "node": "v26.13.1",
+        "docker": {
+          "client": "28.2.2",
+          "server": "28.2.2"
+        }
+      }
+    },
+    {
+      "startedAt": "2026-12-08T09:09:29.022Z",
+      "git": {
+        "commit": "fd1c8073d001f4365db0b3c4b56b515ad086c015",
+        "dirty": false
+      },
+      "versions": {
+        "node": "v26.13.1",
+        "docker": {
+          "client": "28.2.2",
+          "server": "28.2.2"
+        }
+      }
+    },
+    {
+      "startedAt": "2026-12-08T11:18:54.030Z",
+      "git": {
+        "commit": "fd1c8073d001f4365db0b3c4b56b515ad086c015",
+        "dirty": false
+      },
+      "versions": {
+        "node": "v26.13.1",
+        "docker": {
+          "client": "28.2.2",
+          "server": "28.2.2"
+        }
+      }
+    },
+    {
+      "startedAt": "2026-12-08T18:33:11.438Z",
+      "git": {
+        "commit": "fd1c8073d001f4365db0b3c4b56b515ad086c015",
+        "dirty": false
+      },
+      "versions": {
+        "node": "v26.13.1",
+        "docker": {
+          "client": "28.2.2",
+          "server": "28.2.2"
+        }
+      }
+    }
+  ],
+  "endedAt": "2026-12-08T18:33:14.177Z",
+  "tasks": [
+    {
+      "row": 0,
+      "taskIndex": "task_2",
+      "outcome": "answered",
+      "exitCode": 0,
+      "seconds": 75.609,
+      "usage": {
+        "inputTokens": 36,
+        "outputTokens": 6669,
+        "cacheCreation5mInputTokens": 32971,
+        "cacheCreation1hInputTokens": 0,
+        "cacheReadInputTokens": 333941,
+        "requests": 18,
+        "upstreamErrors": 0,
+        "deniedRequests": 0,
+        "budgetExhausted": false,
+        "modelSeconds": 67.689,
+        "costUsd": 0.2159777
+      }
+    },
+    {
+      "row": 1,
+      "taskIndex": "task_4",
+      "outcome": "answered",
+      "exitCode": 0,
+      "seconds": 130.729,
+      "usage": {
+        "inputTokens": 42,
+        "outputTokens": 9797,
+        "cacheCreation5mInputTokens": 46056,
+        "cacheCreation1hInputTokens": 0,
+        "cacheReadInputTokens": 503905,
+        "requests": 21,
+        "upstreamErrors": 0,
+        "deniedRequests": 0,
+        "budgetExhausted": false,
+        "modelSeconds": 118.317,
+        "costUsd": 0.313975
+      }
+    },
+    {
+      "row": 2,
+      "taskIndex": "task_2",
+      "outcome": "answered",
+      "exitCode": 0,
+      "seconds": 88.131,
+      "usage": {
+        "inputTokens": 44,
+        "outputTokens": 7386,
+        "cacheCreation5mInputTokens": 37269,
+        "cacheCreation1hInputTokens": 0,
+        "cacheReadInputTokens": 359843,
+        "requests": 22,
+        "upstreamErrors": 0,
+        "deniedRequests": 0,
+        "budgetExhausted": false,
+        "modelSeconds": 76.542,
+        "costUsd": 0.2390891
+      }
+    },
+    {
+      "row": 3,
+      "taskIndex": "task_2",
+      "outcome": "answered",
+      "exitCode": 0,
+      "seconds": 80.11,
+      "usage": {
+        "inputTokens": 32,
+        "outputTokens": 5975,
+        "cacheCreation5mInputTokens": 15765,
+        "cacheCreation1hInputTokens": 0,
+        "cacheReadInputTokens": 196427,
+        "requests": 16,
+        "upstreamErrors": 0,
+        "deniedRequests": 0,
+        "budgetExhausted": false,
+        "modelSeconds": 68.33,
+        "costUsd": 0.1385119
+      }
+    },
+    {
+      "row": 4,
+      "taskIndex": "task_7",
+      "outcome": "answered",
+      "exitCode": 0,
+      "seconds": 272.713,
+      "usage": {
+        "inputTokens": 72,
+        "outputTokens": 19674,
+        "cacheCreation5mInputTokens": 68964,
+        "cacheCreation1hInputTokens": 0,
+        "cacheReadInputTokens": 1214449,
+        "requests": 36,
+        "upstreamErrors": 0,
+        "deniedRequests": 0,
+        "budgetExhausted": false,
+        "modelSeconds": 230.704,
+        "costUsd": 0.6121838
+      }
+    },
+    {
+      "row": 5,
+      "taskIndex": "task_1",
+      "outcome": "answered",
+      "exitCode": 0,
+      "seconds": 61.641,
+      "usage": {
+        "inputTokens": 28,
+        "outputTokens": 5196,
+        "cacheCreation5mInputTokens": 27446,
+        "cacheCreation1hInputTokens": 0,
+        "cacheReadInputTokens": 159999,
+        "requests": 14,
+        "upstreamErrors": 0,
+        "deniedRequests": 0,
+        "budgetExhausted": false,
+        "modelSeconds": 56.967,
+        "costUsd": 0.1526308
+      }
+    },
+    {
+      "row": 6,
+      "taskIndex": "task_4",
+      "outcome": "answered",
+      "exitCode": 0,
+      "seconds": 71.709,
+      "usage": {
+        "inputTokens": 36,
+        "outputTokens": 5491,
+        "cacheCreation5mInputTokens": 18753,
+        "cacheCreation1hInputTokens": 0,
+        "cacheReadInputTokens": 240402,
+        "requests": 18,
+        "upstreamErrors": 0,
+        "deniedRequests": 0,
+        "budgetExhausted": false,
+        "modelSeconds": 65.102,
+        "costUsd": 0.1499449
+      }
+    },
+    {
+      "row": 7,
+      "taskIndex": "task_7",
+      "outcome": "answered",
+      "exitCode": 0,
+      "seconds": 201.666,
+      "usage": {
+        "inputTokens": 80,
+        "outputTokens": 17316,
+        "cacheCreation5mInputTokens": 54590,
+        "cacheCreation1hInputTokens": 0,
+        "cacheReadInputTokens": 1210642,
+        "requests": 40,
+        "upstreamErrors": 0,
+        "deniedRequests": 0,
+        "budgetExhausted": false,
+        "modelSeconds": 180.989,
+        "costUsd": 0.5519234
+      }
+    },
+    {
+      "row": 8,
+      "taskIndex": "task_5",
+      "outcome": "answered",
+      "exitCode": 0,
+      "seconds": 348.531,
+      "usage": {
+        "inputTokens": 102,
+        "outputTokens": 27746,
+        "cacheCreation5mInputTokens": 76513,
+        "cacheCreation1hInputTokens": 0,
+        "cacheReadInputTokens": 1894399,
+        "requests": 51,
+        "upstreamErrors": 0,
+        "deniedRequests": 0,
+        "budgetExhausted": false,
+        "modelSeconds": 318.333,
+        "costUsd": 0.8478263
+      }
+    },
+    {
+      "row": 9,
+      "taskIndex": "task_1",
+      "outcome": "answered",
+      "exitCode": 0,
+      "seconds": 148.693,
+      "usage": {
+        "inputTokens": 48,
+        "outputTokens": 11651,
+        "cacheCreation5mInputTokens": 39593,
+        "cacheCreation1hInputTokens": 0,
+        "cacheReadInputTokens": 482283,
+        "requests": 24,
+        "upstreamErrors": 0,
+        "deniedRequests": 0,
+        "budgetExhausted": false,
+        "modelSeconds": 132.603,
+        "costUsd": 0.3120451
+      }
+    },
+    {
+      "row": 10,
+      "taskIndex": "task_1",
+      "outcome": "answered",
+      "exitCode": 0,
+      "seconds": 240.277,
+      "usage": {
+        "inputTokens": 74,
+        "outputTokens": 18695,
+        "cacheCreation5mInputTokens": 64111,
+        "cacheCreation1hInputTokens": 0,
+        "cacheReadInputTokens": 1278266,
+        "requests": 37,
+        "upstreamErrors": 0,
+        "deniedRequests": 0,
+        "budgetExhausted": false,
+        "modelSeconds": 224.364,
+        "costUsd": 0.6030287
+      }
+    },
+    {
+      "row": 11,
+      "taskIndex": "task_6",
+      "outcome": "answered",
+      "exitCode": 0,
+      "seconds": 115.801,
+      "usage": {
+        "inputTokens": 60,
+        "outputTokens": 10214,
+        "cacheCreation5mInputTokens": 54025,
+        "cacheCreation1hInputTokens": 0,
+        "cacheReadInputTokens": 830120,
+        "requests": 30,
+        "upstreamErrors": 0,
+        "deniedRequests": 0,
+        "budgetExhausted": false,
+        "modelSeconds": 102.025,
+        "costUsd": 0.4033465
+      }
+    },
+    {
+      "row": 12,
+      "taskIndex": "task_7",
+      "outcome": "answered",
+      "exitCode": 0,
+      "seconds": 189.353,
+      "usage": {
+        "inputTokens": 70,
+        "outputTokens": 14520,
+        "cacheCreation5mInputTokens": 56457,
+        "cacheCreation1hInputTokens": 0,
+        "cacheReadInputTokens": 1050276,
+        "requests": 35,
+        "upstreamErrors": 0,
+        "deniedRequests": 0,
+        "budgetExhausted": false,
+        "modelSeconds": 174.815,
+        "costUsd": 0.4965377
+      }
+    },
+    {
+      "row": 13,
+      "taskIndex": "task_1",
+      "outcome": "answered",
+      "exitCode": 0,
+      "seconds": 239.743,
+      "usage": {
+        "inputTokens": 68,
+        "outputTokens": 18863,
+        "cacheCreation5mInputTokens": 57032,
+        "cacheCreation1hInputTokens": 0,
+        "cacheReadInputTokens": 870573,
+        "requests": 34,
+        "upstreamErrors": 0,
+        "deniedRequests": 0,
+        "budgetExhausted": false,
+        "modelSeconds": 208.571,
+        "costUsd": 0.5054606
+      }
+    },
+    {
+      "row": 14,
+      "taskIndex": "task_1",
+      "outcome": "answered",
+      "exitCode": 0,
+      "seconds": 95.039,
+      "usage": {
+        "inputTokens": 44,
+        "outputTokens": 8508,
+        "cacheCreation5mInputTokens": 45381,
+        "cacheCreation1hInputTokens": 0,
+        "cacheReadInputTokens": 511415,
+        "requests": 22,
+        "upstreamErrors": 0,
+        "deniedRequests": 0,
+        "budgetExhausted": false,
+        "modelSeconds": 85.071,
+        "costUsd": 0.3009035
+      }
+    },
+    {
+      "row": 15,
+      "taskIndex": "task_7",
+      "outcome": "answered",
+      "exitCode": 0,
+      "seconds": 163.126,
+      "usage": {
+        "inputTokens": 44,
+        "outputTokens": 11765,
+        "cacheCreation5mInputTokens": 52161,
+        "cacheCreation1hInputTokens": 0,
+        "cacheReadInputTokens": 639116,
+        "requests": 22,
+        "upstreamErrors": 0,
+        "deniedRequests": 0,
+        "budgetExhausted": false,
+        "modelSeconds": 140.931,
+        "costUsd": 0.3759637
+      }
+    },
+    {
+      "row": 16,
+      "taskIndex": "task_7",
+      "outcome": "answered",
+      "exitCode": 0,
+      "seconds": 44.061,
+      "usage": {
+        "inputTokens": 18,
+        "outputTokens": 3273,
+        "cacheCreation5mInputTokens": 15241,
+        "cacheCreation1hInputTokens": 0,
+        "cacheReadInputTokens": 107025,
+        "requests": 9,
+        "upstreamErrors": 0,
+        "deniedRequests": 0,
+        "budgetExhausted": false,
+        "modelSeconds": 37.945,
+        "costUsd": 0.0922735
+      }
+    },
+    {
+      "row": 17,
+      "taskIndex": "task_2",
+      "outcome": "answered",
+      "exitCode": 0,
+      "seconds": 201.309,
+      "usage": {
+        "inputTokens": 62,
+        "outputTokens": 16744,
+        "cacheCreation5mInputTokens": 49191,
+        "cacheCreation1hInputTokens": 0,
+        "cacheReadInputTokens": 889562,
+        "requests": 31,
+        "upstreamErrors": 0,
+        "deniedRequests": 0,
+        "budgetExhausted": false,
+        "modelSeconds": 181.038,
+        "costUsd": 0.4684539
+      }
+    },
+    {
+      "row": 18,
+      "taskIndex": "task_2",
+      "outcome": "answered",
+      "exitCode": 0,
+      "seconds": 84.038,
+      "usage": {
+        "inputTokens": 36,
+        "outputTokens": 6636,
+        "cacheCreation5mInputTokens": 30882,
+        "cacheCreation1hInputTokens": 0,
+        "cacheReadInputTokens": 352941,
+        "requests": 18,
+        "upstreamErrors": 0,
+        "deniedRequests": 0,
+        "budgetExhausted": false,
+        "modelSeconds": 76.162,
+        "costUsd": 0.2142252
+      }
+    },
+    {
+      "row": 19,
+      "taskIndex": "task_4",
+      "outcome": "answered",
+      "exitCode": 0,
+      "seconds": 97.604,
+      "usage": {
+        "inputTokens": 50,
+        "outputTokens": 8006,
+        "cacheCreation5mInputTokens": 31366,
+        "cacheCreation1hInputTokens": 0,
+        "cacheReadInputTokens": 413904,
+        "requests": 25,
+        "upstreamErrors": 0,
+        "deniedRequests": 0,
+        "budgetExhausted": false,
+        "modelSeconds": 83.894,
+        "costUsd": 0.2413558
+      }
+    },
+    {
+      "row": 20,
+      "taskIndex": "task_2",
+      "outcome": "answered",
+      "exitCode": 0,
+      "seconds": 305.509,
+      "usage": {
+        "inputTokens": 90,
+        "outputTokens": 24298,
+        "cacheCreation5mInputTokens": 91779,
+        "cacheCreation1hInputTokens": 0,
+        "cacheReadInputTokens": 1986003,
+        "requests": 45,
+        "upstreamErrors": 0,
+        "deniedRequests": 0,
+        "budgetExhausted": false,
+        "modelSeconds": 277.344,
+        "costUsd": 0.8698081
+      }
+    },
+    {
+      "row": 21,
+      "taskIndex": "task_7",
+      "outcome": "answered",
+      "exitCode": 0,
+      "seconds": 63.135,
+      "usage": {
+        "inputTokens": 34,
+        "outputTokens": 5628,
+        "cacheCreation5mInputTokens": 18915,
+        "cacheCreation1hInputTokens": 0,
+        "cacheReadInputTokens": 215650,
+        "requests": 17,
+        "upstreamErrors": 0,
+        "deniedRequests": 0,
+        "budgetExhausted": false,
+        "modelSeconds": 56.526,
+        "costUsd": 0.1467655
+      }
+    },
+    {
+      "row": 22,
+      "taskIndex": "task_4",
+      "outcome": "answered",
+      "exitCode": 0,
+      "seconds": 90.937,
+      "usage": {
+        "inputTokens": 42,
+        "outputTokens": 8142,
+        "cacheCreation5mInputTokens": 46288,
+        "cacheCreation1hInputTokens": 0,
+        "cacheReadInputTokens": 477414,
+        "requests": 21,
+        "upstreamErrors": 0,
+        "deniedRequests": 0,
+        "budgetExhausted": false,
+        "modelSeconds": 81.38,
+        "costUsd": 0.2927068
+      }
+    },
+    {
+      "row": 23,
+      "taskIndex": "task_1",
+      "outcome": "answered",
+      "exitCode": 0,
+      "seconds": 52.588,
+      "usage": {
+        "inputTokens": 26,
+        "outputTokens": 4669,
+        "cacheCreation5mInputTokens": 16334,
+        "cacheCreation1hInputTokens": 0,
+        "cacheReadInputTokens": 130649,
+        "requests": 13,
+        "upstreamErrors": 0,
+        "deniedRequests": 0,
+        "budgetExhausted": false,
+        "modelSeconds": 48.775,
+        "costUsd": 0.1137068
+      }
+    },
+    {
+      "row": 24,
+      "taskIndex": "task_2",
+      "outcome": "answered",
+      "exitCode": 0,
+      "seconds": 187.686,
+      "usage": {
+        "inputTokens": 64,
+        "outputTokens": 15019,
+        "cacheCreation5mInputTokens": 51660,
+        "cacheCreation1hInputTokens": 0,
+        "cacheReadInputTokens": 904203,
+        "requests": 32,
+        "upstreamErrors": 0,
+        "deniedRequests": 0,
+        "budgetExhausted": false,
+        "modelSeconds": 173.81,
+        "costUsd": 0.4603086
+      }
+    },
+    {
+      "row": 25,
+      "taskIndex": "task_4",
+      "outcome": "answered",
+      "exitCode": 0,
+      "seconds": 340.958,
+      "usage": {
+        "inputTokens": 74,
+        "outputTokens": 26775,
+        "cacheCreation5mInputTokens": 74935,
+        "cacheCreation1hInputTokens": 0,
+        "cacheReadInputTokens": 1254791,
+        "requests": 37,
+        "upstreamErrors": 0,
+        "deniedRequests": 0,
+        "budgetExhausted": false,
+        "modelSeconds": 317.415,
+        "costUsd": 0.7061937
+      }
+    },
+    {
+      "row": 26,
+      "taskIndex": "task_3",
+      "outcome": "answered",
+      "exitCode": 0,
+      "seconds": 153.133,
+      "usage": {
+        "inputTokens": 72,
+        "outputTokens": 12222,
+        "cacheCreation5mInputTokens": 34080,
+        "cacheCreation1hInputTokens": 0,
+        "cacheReadInputTokens": 750812,
+        "requests": 36,
+        "upstreamErrors": 0,
+        "deniedRequests": 0,
+        "budgetExhausted": false,
+        "modelSeconds": 137.37,
+        "costUsd": 0.3577264
+      }
+    },
+    {
+      "row": 27,
+      "taskIndex": "task_7",
+      "outcome": "answered",
+      "exitCode": 0,
+      "seconds": 284.539,
+      "usage": {
+        "inputTokens": 82,
+        "outputTokens": 22463,
+        "cacheCreation5mInputTokens": 74040,
+        "cacheCreation1hInputTokens": 0,
+        "cacheReadInputTokens": 1480268,
+        "requests": 41,
+        "upstreamErrors": 0,
+        "deniedRequests": 0,
+        "budgetExhausted": false,
+        "modelSeconds": 265.437,
+        "costUsd": 0.7059476
+      }
+    },
+    {
+      "row": 28,
+      "taskIndex": "task_7",
+      "outcome": "answered",
+      "exitCode": 0,
+      "seconds": 190.447,
+      "usage": {
+        "inputTokens": 60,
+        "outputTokens": 15697,
+        "cacheCreation5mInputTokens": 43528,
+        "cacheCreation1hInputTokens": 0,
+        "cacheReadInputTokens": 716682,
+        "requests": 30,
+        "upstreamErrors": 0,
+        "deniedRequests": 0,
+        "budgetExhausted": false,
+        "modelSeconds": 175.18,
+        "costUsd": 0.4092464
+      }
+    },
+    {
+      "row": 29,
+      "taskIndex": "task_4",
+      "outcome": "answered",
+      "exitCode": 0,
+      "seconds": 272.751,
+      "usage": {
+        "inputTokens": 92,
+        "outputTokens": 24181,
+        "cacheCreation5mInputTokens": 57503,
+        "cacheCreation1hInputTokens": 0,
+        "cacheReadInputTokens": 1396535,
+        "requests": 46,
+        "upstreamErrors": 0,
+        "deniedRequests": 0,
+        "budgetExhausted": false,
+        "modelSeconds": 255.918,
+        "costUsd": 0.6650585
+      }
+    },
+    {
+      "row": 30,
+      "taskIndex": "task_3",
+      "outcome": "answered",
+      "exitCode": 0,
+      "seconds": 189.4,
+      "usage": {
+        "inputTokens": 50,
+        "outputTokens": 15780,
+        "cacheCreation5mInputTokens": 59660,
+        "cacheCreation1hInputTokens": 0,
+        "cacheReadInputTokens": 724237,
+        "requests": 25,
+        "upstreamErrors": 0,
+        "deniedRequests": 0,
+        "budgetExhausted": false,
+        "modelSeconds": 163.369,
+        "costUsd": 0.4518974
+      }
+    },
+    {
+      "row": 31,
+      "taskIndex": "task_4",
+      "outcome": "answered",
+      "exitCode": 0,
+      "seconds": 214.769,
+      "usage": {
+        "inputTokens": 64,
+        "outputTokens": 17328,
+        "cacheCreation5mInputTokens": 80175,
+        "cacheCreation1hInputTokens": 0,
+        "cacheReadInputTokens": 1105329,
+        "requests": 32,
+        "upstreamErrors": 0,
+        "deniedRequests": 0,
+        "budgetExhausted": false,
+        "modelSeconds": 195.921,
+        "costUsd": 0.5949113
+      }
+    },
+    {
+      "row": 32,
+      "taskIndex": "task_6",
+      "outcome": "answered",
+      "exitCode": 0,
+      "seconds": 181.752,
+      "usage": {
+        "inputTokens": 78,
+        "outputTokens": 16089,
+        "cacheCreation5mInputTokens": 60581,
+        "cacheCreation1hInputTokens": 0,
+        "cacheReadInputTokens": 1283648,
+        "requests": 39,
+        "upstreamErrors": 0,
+        "deniedRequests": 0,
+        "budgetExhausted": false,
+        "modelSeconds": 165.184,
+        "costUsd": 0.5692281
+      }
+    },
+    {
+      "row": 33,
+      "taskIndex": "task_6",
+      "outcome": "answered",
+      "exitCode": 0,
+      "seconds": 58.803,
+      "usage": {
+        "inputTokens": 28,
+        "outputTokens": 4766,
+        "cacheCreation5mInputTokens": 21535,
+        "cacheCreation1hInputTokens": 0,
+        "cacheReadInputTokens": 194049,
+        "requests": 14,
+        "upstreamErrors": 0,
+        "deniedRequests": 0,
+        "budgetExhausted": false,
+        "modelSeconds": 51.572,
+        "costUsd": 0.1403633
+      }
+    },
+    {
+      "row": 34,
+      "taskIndex": "task_7",
+      "outcome": "answered",
+      "exitCode": 0,
+      "seconds": 175.66,
+      "usage": {
+        "inputTokens": 54,
+        "outputTokens": 13664,
+        "cacheCreation5mInputTokens": 30654,
+        "cacheCreation1hInputTokens": 0,
+        "cacheReadInputTokens": 479711,
+        "requests": 27,
+        "upstreamErrors": 0,
+        "deniedRequests": 0,
+        "budgetExhausted": false,
+        "modelSeconds": 164.409,
+        "costUsd": 0.3093252
+      }
+    },
+    {
+      "row": 35,
+      "taskIndex": "task_6",
+      "outcome": "answered",
+      "exitCode": 0,
+      "seconds": 136.458,
+      "usage": {
+        "inputTokens": 46,
+        "outputTokens": 10645,
+        "cacheCreation5mInputTokens": 48458,
+        "cacheCreation1hInputTokens": 0,
+        "cacheReadInputTokens": 619054,
+        "requests": 23,
+        "upstreamErrors": 0,
+        "deniedRequests": 0,
+        "budgetExhausted": false,
+        "modelSeconds": 123.41,
+        "costUsd": 0.3514978
+      }
+    },
+    {
+      "row": 36,
+      "taskIndex": "task_4",
+      "outcome": "answered",
+      "exitCode": 0,
+      "seconds": 149.639,
+      "usage": {
+        "inputTokens": 58,
+        "outputTokens": 12930,
+        "cacheCreation5mInputTokens": 51334,
+        "cacheCreation1hInputTokens": 0,
+        "cacheReadInputTokens": 677141,
+        "requests": 29,
+        "upstreamErrors": 0,
+        "deniedRequests": 0,
+        "budgetExhausted": false,
+        "modelSeconds": 130.312,
+        "costUsd": 0.3931792
+      }
+    },
+    {
+      "row": 37,
+      "taskIndex": "task_2",
+      "outcome": "answered",
+      "exitCode": 0,
+      "seconds": 217.082,
+      "usage": {
+        "inputTokens": 62,
+        "outputTokens": 17827,
+        "cacheCreation5mInputTokens": 63759,
+        "cacheCreation1hInputTokens": 0,
+        "cacheReadInputTokens": 1092845,
+        "requests": 31,
+        "upstreamErrors": 0,
+        "deniedRequests": 0,
+        "budgetExhausted": false,
+        "modelSeconds": 196.109,
+        "costUsd": 0.5563605
+      }
+    },
+    {
+      "row": 38,
+      "taskIndex": "task_2",
+      "outcome": "answered",
+      "exitCode": 0,
+      "seconds": 191.567,
+      "usage": {
+        "inputTokens": 74,
+        "outputTokens": 15201,
+        "cacheCreation5mInputTokens": 74448,
+        "cacheCreation1hInputTokens": 0,
+        "cacheReadInputTokens": 1415927,
+        "requests": 37,
+        "upstreamErrors": 0,
+        "deniedRequests": 0,
+        "budgetExhausted": false,
+        "modelSeconds": 169.31,
+        "costUsd": 0.6214634
+      }
+    },
+    {
+      "row": 39,
+      "taskIndex": "task_3",
+      "outcome": "answered",
+      "exitCode": 0,
+      "seconds": 115.644,
+      "usage": {
+        "inputTokens": 56,
+        "outputTokens": 10173,
+        "cacheCreation5mInputTokens": 42983,
+        "cacheCreation1hInputTokens": 0,
+        "cacheReadInputTokens": 724543,
+        "requests": 28,
+        "upstreamErrors": 0,
+        "deniedRequests": 0,
+        "budgetExhausted": false,
+        "modelSeconds": 103.972,
+        "costUsd": 0.3542081
+      }
+    },
+    {
+      "row": 40,
+      "taskIndex": "task_2",
+      "outcome": "answered",
+      "exitCode": 0,
+      "seconds": 196.667,
+      "usage": {
+        "inputTokens": 54,
+        "outputTokens": 16064,
+        "cacheCreation5mInputTokens": 64760,
+        "cacheCreation1hInputTokens": 0,
+        "cacheReadInputTokens": 953094,
+        "requests": 27,
+        "upstreamErrors": 0,
+        "deniedRequests": 0,
+        "budgetExhausted": false,
+        "modelSeconds": 179.558,
+        "costUsd": 0.5132668
+      }
+    },
+    {
+      "row": 41,
+      "taskIndex": "task_1",
+      "outcome": "answered",
+      "exitCode": 0,
+      "seconds": 380.605,
+      "usage": {
+        "inputTokens": 102,
+        "outputTokens": 28824,
+        "cacheCreation5mInputTokens": 89773,
+        "cacheCreation1hInputTokens": 0,
+        "cacheReadInputTokens": 2556409,
+        "requests": 51,
+        "upstreamErrors": 0,
+        "deniedRequests": 0,
+        "budgetExhausted": false,
+        "modelSeconds": 357.758,
+        "costUsd": 1.0241583
+      }
+    },
+    {
+      "row": 42,
+      "taskIndex": "task_5",
+      "outcome": "answered",
+      "exitCode": 0,
+      "seconds": 104.437,
+      "usage": {
+        "inputTokens": 44,
+        "outputTokens": 8787,
+        "cacheCreation5mInputTokens": 27164,
+        "cacheCreation1hInputTokens": 0,
+        "cacheReadInputTokens": 321371,
+        "requests": 22,
+        "upstreamErrors": 0,
+        "deniedRequests": 0,
+        "budgetExhausted": false,
+        "modelSeconds": 93.905,
+        "costUsd": 0.2201422
+      }
+    },
+    {
+      "row": 43,
+      "taskIndex": "task_6",
+      "outcome": "answered",
+      "exitCode": 0,
+      "seconds": 509.293,
+      "usage": {
+        "inputTokens": 82,
+        "outputTokens": 38186,
+        "cacheCreation5mInputTokens": 104416,
+        "cacheCreation1hInputTokens": 0,
+        "cacheReadInputTokens": 2272329,
+        "requests": 41,
+        "upstreamErrors": 0,
+        "deniedRequests": 0,
+        "budgetExhausted": false,
+        "modelSeconds": 472.79,
+        "costUsd": 1.0975298
+      }
+    },
+    {
+      "row": 44,
+      "taskIndex": "task_5",
+      "outcome": "answered",
+      "exitCode": 0,
+      "seconds": 178.847,
+      "usage": {
+        "inputTokens": 66,
+        "outputTokens": 14822,
+        "cacheCreation5mInputTokens": 61268,
+        "cacheCreation1hInputTokens": 0,
+        "cacheReadInputTokens": 1149426,
+        "requests": 33,
+        "upstreamErrors": 0,
+        "deniedRequests": 0,
+        "budgetExhausted": false,
+        "modelSeconds": 162.536,
+        "costUsd": 0.5314072
+      }
+    },
+    {
+      "row": 45,
+      "taskIndex": "task_1",
+      "outcome": "answered",
+      "exitCode": 0,
+      "seconds": 155.034,
+      "usage": {
+        "inputTokens": 52,
+        "outputTokens": 13639,
+        "cacheCreation5mInputTokens": 73294,
+        "cacheCreation1hInputTokens": 0,
+        "cacheReadInputTokens": 804690,
+        "requests": 26,
+        "upstreamErrors": 0,
+        "deniedRequests": 0,
+        "budgetExhausted": false,
+        "modelSeconds": 138.368,
+        "costUsd": 0.480667
+      }
+    },
+    {
+      "row": 46,
+      "taskIndex": "task_6",
+      "outcome": "answered",
+      "exitCode": 0,
+      "seconds": 167.661,
+      "usage": {
+        "inputTokens": 54,
+        "outputTokens": 12044,
+        "cacheCreation5mInputTokens": 40687,
+        "cacheCreation1hInputTokens": 0,
+        "cacheReadInputTokens": 641804,
+        "requests": 27,
+        "upstreamErrors": 0,
+        "deniedRequests": 0,
+        "budgetExhausted": false,
+        "modelSeconds": 146.685,
+        "costUsd": 0.3506263
+      }
+    },
+    {
+      "row": 47,
+      "taskIndex": "task_3",
+      "outcome": "answered",
+      "exitCode": 0,
+      "seconds": 69.098,
+      "usage": {
+        "inputTokens": 30,
+        "outputTokens": 5011,
+        "cacheCreation5mInputTokens": 27011,
+        "cacheCreation1hInputTokens": 0,
+        "cacheReadInputTokens": 264152,
+        "requests": 15,
+        "upstreamErrors": 0,
+        "deniedRequests": 0,
+        "budgetExhausted": false,
+        "modelSeconds": 61.505,
+        "costUsd": 0.1705279
+      }
+    },
+    {
+      "row": 48,
+      "taskIndex": "task_1",
+      "outcome": "answered",
+      "exitCode": 0,
+      "seconds": 161.285,
+      "usage": {
+        "inputTokens": 72,
+        "outputTokens": 12565,
+        "cacheCreation5mInputTokens": 44768,
+        "cacheCreation1hInputTokens": 0,
+        "cacheReadInputTokens": 797780,
+        "requests": 36,
+        "upstreamErrors": 0,
+        "deniedRequests": 0,
+        "budgetExhausted": false,
+        "modelSeconds": 142.358,
+        "costUsd": 0.39727
+      }
+    },
+    {
+      "row": 49,
+      "taskIndex": "task_1",
+      "outcome": "answered",
+      "exitCode": 0,
+      "seconds": 85.644,
+      "usage": {
+        "inputTokens": 36,
+        "outputTokens": 5881,
+        "cacheCreation5mInputTokens": 24701,
+        "cacheCreation1hInputTokens": 0,
+        "cacheReadInputTokens": 267585,
+        "requests": 18,
+        "upstreamErrors": 0,
+        "deniedRequests": 0,
+        "budgetExhausted": false,
+        "modelSeconds": 72.784,
+        "costUsd": 0.1741515
+      }
+    },
+    {
+      "row": 50,
+      "taskIndex": "task_5",
+      "outcome": "answered",
+      "exitCode": 0,
+      "seconds": 289.438,
+      "usage": {
+        "inputTokens": 94,
+        "outputTokens": 22819,
+        "cacheCreation5mInputTokens": 86208,
+        "cacheCreation1hInputTokens": 0,
+        "cacheReadInputTokens": 1482088,
+        "requests": 47,
+        "upstreamErrors": 0,
+        "deniedRequests": 0,
+        "budgetExhausted": false,
+        "modelSeconds": 257.834,
+        "costUsd": 0.7403156
+      }
+    }
+  ],
+  "abandoned": [],
+  "usage": {
+    "inputTokens": 2938,
+    "outputTokens": 706264,
+    "cacheCreation5mInputTokens": 2560466,
+    "cacheCreation1hInputTokens": 0,
+    "cacheReadInputTokens": 42679707,
+    "requests": 1469,
+    "upstreamErrors": 0,
+    "deniedRequests": 0,
+    "budgetExhausted": false,
+    "modelSeconds": 7969.196,
+    "costUsd": 22.0056224
+  }
+}
