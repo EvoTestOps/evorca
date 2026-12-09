@@ -41,6 +41,12 @@ importers:
         specifier: 1.4.0
         version: 1.4.0
 
+  agents/skills:
+    dependencies:
+      '@anthropic-ai/sdk':
+        specifier: 1.4.0
+        version: 1.4.0
+
   packages/cli:
     dependencies:
       '@evorca/core':

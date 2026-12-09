@@ -13,5 +13,5 @@ export type { Candidates } from "./candidates.js";
 export { formatPrediction, parsePrediction, writePredictions } from "./prediction.js";
 export { openRcaScenarios } from "./scenarios.js";
 export type { OpenRcaScenario } from "./scenarios.js";
-export { difficultyOf, readTasks } from "./tasks.js";
+export { difficultyOf, readScoringPoints, readTasks } from "./tasks.js";
 export type { Difficulty, OpenRcaTask, TaskIndex } from "./tasks.js";

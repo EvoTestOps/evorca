@@ -10,12 +10,14 @@ import {
 
 const dataDir = "/repo/data/benchmarks/openrca";
 const taskDir = "/repo/data/runs/openrca/telecom/20261117T120000Z-random/tasks/007";
+const skillsDir = "/repo/data/runs/openrca/telecom/20261117T120000Z-random/skills";
 const container: TaskContainer = {
   runId: "20261117T120000Z-random",
   name: "evorca-20261117T120000Z-random-telecom-7",
   image: "sha256:0123",
   agent: agents.random,
   taskDir,
+  skills: undefined,
   dataDir,
   scenario: "telecom",
   seed: 42,
@@ -72,6 +74,35 @@ describe("dockerRunArgs", () => {
       `type=bind,src=${taskDir}/task.json,dst=/task.json,readonly`,
       `type=bind,src=${taskDir}/out,dst=/out`,
     ]);
+  });
+
+  it("mounts a learning run's skills writable, with the feedback folder read-only", () => {
+    const skills = { dir: skillsDir, frozen: false, feedbackDir: `${taskDir}/feedback` };
+    const args = dockerRunArgs({ ...container, skills });
+
+    expect(valuesOf(args, "--mount")).toEqual(
+      expect.arrayContaining([
+        `type=bind,src=${skillsDir},dst=/skills`,
+        `type=bind,src=${taskDir}/feedback,dst=/feedback,readonly`,
+      ]),
+    );
+    expect(valuesOf(args, "--env")).toContain("EVORCA_SKILLS_MODE=learning");
+  });
+
+  it("mounts a frozen run's skills read-only, without a feedback folder", () => {
+    const skills = { dir: skillsDir, frozen: true, feedbackDir: undefined };
+    const args = dockerRunArgs({ ...container, skills });
+
+    expect(valuesOf(args, "--mount")).toContain(`type=bind,src=${skillsDir},dst=/skills,readonly`);
+    expect(valuesOf(args, "--mount").join(" ")).not.toContain("/feedback");
+    expect(valuesOf(args, "--env")).toContain("EVORCA_SKILLS_MODE=frozen");
+  });
+
+  it("gives an agent without skills neither folder nor the mode", () => {
+    const args = dockerRunArgs(container);
+
+    expect(valuesOf(args, "--mount").join(" ")).not.toMatch(/\/skills|\/feedback/);
+    expect(valuesOf(args, "--env").join(" ")).not.toContain("EVORCA_SKILLS_MODE");
   });
 
   it("mounts only the scenario's telemetry folder at /data, read-only", () => {

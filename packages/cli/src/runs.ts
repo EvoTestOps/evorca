@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { openRcaScenarios, type OpenRcaScenario, type TaskIndex } from "@evorca/openrca";
 import type { pinnedInputs } from "@evorca/openrca/scoring";
-import type { Agent, AgentName, Outcome } from "./agents.js";
+import type { Agent, AgentName, Outcome, SkillsPhase } from "./agents.js";
 import { isRecord, type Effort, type ModelId, type ModelUsage, type Prices } from "./models.js";
 
 /**
@@ -83,6 +83,7 @@ export type RunRecord = {
   readonly scenario: OpenRcaScenario;
   readonly series?: Series;
   readonly agent: AgentRecord;
+  readonly skills?: SkillsPhase;
   readonly seed: number;
   readonly rows: readonly number[] | null;
   readonly model: ModelSettings | null;
@@ -116,6 +117,14 @@ export function isRunId(text: string): boolean {
 /** The folder of the task on row `row` in the folder of a run. */
 export function taskDirOf(runDir: string, row: number): string {
   return join(runDir, "tasks", String(row).padStart(3, "0"));
+}
+
+/**
+ * The folder that the tasks of a run share at `/skills`, in the folder of the
+ * run, if the run's agent keeps skills.
+ */
+export function skillsDirOf(runDir: string): string {
+  return join(runDir, "skills");
 }
 
 /**
@@ -166,10 +175,11 @@ export function parseRows(
 }
 
 /** The settings of a run that its results depend on. A resumed run keeps each of them. */
-export type Conditions = Pick<RunRecord, "agent" | "seed" | "rows" | "model">;
+export type Conditions = Pick<RunRecord, "agent" | "skills" | "seed" | "rows" | "model">;
 
 const conditionKeys = [
   "agent",
+  "skills",
   "seed",
   "rows",
   "model",
