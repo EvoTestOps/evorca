@@ -31,6 +31,7 @@ pnpm check
 | [`@evorca/agent-random`](agents/random/README.md)   | The `random` agent, the chance-level floor of an evaluation.                       |
 | [`@evorca/agent-react`](agents/react/README.md)     | The `react` agent, the baseline without self-improvement.                          |
 | [`@evorca/agent-loglead`](agents/loglead/README.md) | The `loglead` agent, `react` with the LogLead MCP server's tools for log analysis. |
+| [`@evorca/agent-skills`](agents/skills/README.md)   | The `skills` agent, the baseline with a skill library that it improves itself.     |
 | [`@evorca/cli`](packages/cli/README.md)             | The `evorca` command, which `pnpm evorca` runs from the repository root.           |
 | [`@evorca/core`](packages/core/README.md)           | The domain types that every other package shares.                                  |
 | [`@evorca/openrca`](packages/openrca/README.md)     | Connects evorca to the [OpenRCA](https://github.com/microsoft/OpenRCA) benchmark.  |

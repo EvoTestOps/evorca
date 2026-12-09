@@ -9,13 +9,14 @@
 import { execFile } from "node:child_process";
 import { randomInt } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { promisify } from "node:util";
 import type { Diagnosis } from "@evorca/core";
 import {
   openRcaCandidates,
   parsePrediction,
+  readScoringPoints,
   readTasks,
   writePredictions,
   type OpenRcaScenario,
@@ -40,7 +41,9 @@ import {
   outcomeOf,
   removeRunContainers,
   runContainer,
+  type Agent,
   type AgentName,
+  type SkillsPhase,
   type Exit,
 } from "./agents.js";
 import {
@@ -62,6 +65,7 @@ import {
   isFinished,
   readRuns,
   runPool,
+  skillsDirOf,
   taskDirOf,
   tasksToRun,
   writeJson,
@@ -134,7 +138,10 @@ export async function reproduceOpenRca({
  * default effort, a $50 run budget, and a $2 task budget. `apiKey` is the real
  * API key, and `upstreamUrl` is the API that the model proxy forwards to.
  * `signal` stops the runs, and `onRun` hears the ID of each run once its
- * folder holds `run.json`.
+ * folder holds `run.json`. For an agent that keeps skills, `skillsFrom` names
+ * a run whose skills the new run starts with, and `skillsMode` says whether
+ * the new run learns or keeps them frozen: frozen by default with
+ * `skillsFrom`, and learning without.
  */
 export type EvaluateRequest = {
   readonly scenarios: readonly OpenRcaScenario[];
@@ -144,6 +151,8 @@ export type EvaluateRequest = {
   readonly rows: Rows | undefined;
   readonly jobs: number | undefined;
   readonly resume: string | undefined;
+  readonly skillsFrom?: string | undefined;
+  readonly skillsMode?: SkillsPhase["mode"] | undefined;
   readonly model: ModelId | undefined;
   readonly effort: Effort | undefined;
   readonly budgetUsd: number | undefined;
@@ -161,10 +170,15 @@ type Dirs = {
   readonly agentsDir: string;
 };
 
-/** One scenario of a run: its tasks, the rows that the run covers, and its folder. */
+/**
+ * One scenario of a run: its tasks, the rows that the run covers, and its
+ * folder. `scoringPoints` holds the scoring points of every task, by row, only
+ * for a run whose agent is learning skills.
+ */
 type ScenarioPlan = {
   readonly scenario: OpenRcaScenario;
   readonly tasks: readonly OpenRcaTask[];
+  readonly scoringPoints: readonly string[] | undefined;
   readonly selected: readonly OpenRcaTask[];
   readonly runDir: string;
   readonly record: RunRecord;
@@ -326,7 +340,7 @@ async function evaluateRun(
   const runId = recorded?.runId ?? member?.runId ?? newRunId(name);
   const series = recorded?.series ?? member?.series;
   const scenarios = resumed === undefined ? request.scenarios : [...resumed.keys()];
-  const { jobs: defaultJobs, ...agent } = agents[name];
+  const { jobs: defaultJobs, ...agent }: Agent = agents[name];
 
   const modelFlags = [request.model, request.effort, request.budgetUsd, request.taskBudgetUsd];
   if (!agent.needsModel && modelFlags.some((flag) => flag !== undefined)) {
@@ -338,6 +352,32 @@ async function evaluateRun(
     console.error(`The ${name} agent calls a model, so evorca evaluate needs ANTHROPIC_API_KEY.`);
     console.error("Put the key in .env at the repository root: ANTHROPIC_API_KEY=<key>");
     return false;
+  }
+  const asksSkills = request.skillsFrom !== undefined || request.skillsMode !== undefined;
+  if (asksSkills && !agent.keepsSkills) {
+    console.error(
+      `--skills-from and --skills-mode apply only to an agent that keeps skills, and ${name} does not.`,
+    );
+    return false;
+  }
+  const askedSkills: SkillsPhase | undefined = asksSkills
+    ? {
+        mode: request.skillsMode ?? "frozen",
+        ...(request.skillsFrom === undefined ? {} : { from: request.skillsFrom }),
+      }
+    : undefined;
+  const skills: SkillsPhase | undefined = agent.keepsSkills
+    ? (sameAs?.skills ?? askedSkills ?? { mode: "learning" })
+    : undefined;
+  if (skills?.from !== undefined && recorded === undefined) {
+    const from = skills.from;
+    const without = scenarios.filter(
+      (scenario) => !existsSync(skillsDirOf(join(runsDir, scenario, from))),
+    );
+    if (without.length > 0) {
+      console.error(`Run ${from} left no skills for ${without.join(", ")}.`);
+      return false;
+    }
   }
   const needs = (scenario: OpenRcaScenario) => [
     join(dataDir, scenario, "query.csv"),
@@ -391,7 +431,7 @@ async function evaluateRun(
   if (sameAs !== undefined) {
     const seed = recorded === undefined ? undefined : request.seed;
     const problems = [
-      ...conflicts(sameAs, { agent: agentRecord, seed, model }),
+      ...conflicts(sameAs, { agent: agentRecord, skills: askedSkills, seed, model }),
       ...scenarios.flatMap((scenario) => {
         const record = earlier?.get(scenario);
         if (record === undefined) return [];
@@ -427,6 +467,12 @@ async function evaluateRun(
   if (model !== null) {
     const budgets = `$${budgetUsd} for the run, $${model.taskBudgetUsd} per task`;
     console.log(`Model ${model.id}, effort ${model.effort}, ${budgets}, via ${model.upstreamUrl}`);
+  }
+  if (skills?.mode === "learning" && jobs > 1) {
+    console.error(
+      `The ${name} agent learns skills from one task to the next, so it runs one task at a time. Leave out --jobs.`,
+    );
+    return false;
   }
   const pace = `${jobs} ${jobs === 1 ? "task" : "tasks"} at a time`;
   const which = series === undefined ? "" : ` ${series.run} of ${series.runs},`;
@@ -467,6 +513,7 @@ async function evaluateRun(
             scenario,
             series,
             agent: agentRecord,
+            ...(skills === undefined ? {} : { skills }),
             seed,
             rows,
             model,
@@ -496,11 +543,22 @@ async function evaluateRun(
                 : totalUsage(kept, [...previous.abandoned, ...abandoned], model),
           };
     await mkdir(runDir, { recursive: true });
+    if (skills?.from !== undefined && previous === undefined) {
+      const from = skillsDirOf(join(runsDir, scenario, skills.from));
+      await cp(from, skillsDirOf(runDir), { recursive: true });
+      // The container's user does not own the copies on the host.
+      const copies = await readdir(skillsDirOf(runDir), { recursive: true, withFileTypes: true });
+      for (const copy of copies) {
+        await chmod(join(copy.parentPath, copy.name), copy.isDirectory() ? 0o777 : 0o666);
+      }
+    }
     await writeJson(join(runDir, "run.json"), record);
     for (const task of pending) {
       await rm(taskDirOf(runDir, task.row), { recursive: true, force: true });
     }
-    plans.push({ scenario, tasks: scenarioTasks, selected, runDir, record });
+    const scoringPoints =
+      skills?.mode === "learning" ? await readScoringPoints(scenario, dataDir) : undefined;
+    plans.push({ scenario, tasks: scenarioTasks, scoringPoints, selected, runDir, record });
   }
 
   request.onRun?.(runId);
@@ -584,7 +642,7 @@ async function evaluateRun(
  * the run's rows, or undefined if the session's signal aborts.
  */
 async function evaluateScenario(
-  { scenario, tasks, selected, runDir, record }: ScenarioPlan,
+  { scenario, tasks, scoringPoints, selected, runDir, record }: ScenarioPlan,
   session: Session,
 ): Promise<ScoredRow[] | undefined> {
   const { jobs, dataDir, cacheDir, signal, model } = session;
@@ -609,7 +667,9 @@ async function evaluateScenario(
     pending,
     jobs,
     async (task) => {
-      const taskRecord = await runTask(task, record, runDir, session).catch((error: unknown) => {
+      const feedback = scoringPoints?.[task.row];
+      const ran = runTask(task, record, runDir, session, feedback);
+      const taskRecord = await ran.catch((error: unknown) => {
         if (signal.aborted) return undefined;
         throw error;
       });
@@ -670,9 +730,10 @@ async function evaluateScenario(
  */
 async function runTask(
   task: OpenRcaTask,
-  { runId, scenario, agent, seed }: RunRecord,
+  { runId, scenario, agent, seed, skills: phase }: RunRecord,
   runDir: string,
   { dataDir, model, signal }: Session,
+  scoringPoints: string | undefined,
 ): Promise<TaskRecord> {
   const { row, taskIndex } = task;
   if (model !== undefined && model.proxy.usage().costUsd >= model.budgetUsd) {
@@ -684,7 +745,29 @@ async function runTask(
   const candidates = agent.seesCandidates ? { candidates: openRcaCandidates[scenario] } : {};
   await writeFile(join(taskDir, "task.json"), json({ ...task, ...candidates }));
   const name = `evorca-${runId}-${scenario}-${row}`;
-  const container = { runId, name, image: agent.imageId, agent, taskDir, dataDir, scenario, seed };
+  const feedbackDir =
+    phase?.mode === "learning" && scoringPoints !== undefined
+      ? join(taskDir, "feedback")
+      : undefined;
+  const skills =
+    phase === undefined
+      ? undefined
+      : { dir: skillsDirOf(runDir), frozen: phase.mode === "frozen", feedbackDir };
+  const container = {
+    runId,
+    name,
+    image: agent.imageId,
+    agent,
+    taskDir,
+    skills,
+    dataDir,
+    scenario,
+    seed,
+  };
+  const stopFeedback =
+    feedbackDir === undefined || scoringPoints === undefined
+      ? () => {}
+      : showAfterAnswer(taskDir, feedbackDir, scoringPoints);
   const logPath = join(taskDir, "log.txt");
   const started = performance.now();
   let exit: Exit | undefined;
@@ -722,6 +805,7 @@ async function runTask(
     }
     cutByRun = usage.budgetExhausted && usage.costUsd < settings.taskBudgetUsd;
   }
+  stopFeedback();
   const seconds = Math.round(performance.now() - started) / 1000;
   if (signal.aborted || exit === undefined) {
     return { row, taskIndex, outcome: "stopped", exitCode: null, seconds, usage };
@@ -735,6 +819,23 @@ async function runTask(
 }
 
 /** Removes the run's containers, the relay among them, and then its networks. */
+/**
+ * Writes the task's scoring points to `feedback.json` in `feedbackDir` once the
+ * task's `out/prediction.json` exists, and returns a function that stops
+ * waiting. The agent writes its prediction when the model submits, before it
+ * reflects, so the scoring points reach the model only after its answer.
+ */
+function showAfterAnswer(taskDir: string, feedbackDir: string, scoringPoints: string): () => void {
+  const prediction = join(taskDir, "out", "prediction.json");
+  const timer = setInterval(() => {
+    if (!existsSync(prediction)) return;
+    clearInterval(timer);
+    void writeJson(join(feedbackDir, "feedback.json"), { scoringPoints }).catch(() => {});
+  }, 250);
+  timer.unref();
+  return () => clearInterval(timer);
+}
+
 async function removeRun(runId: string): Promise<void> {
   await removeRunContainers(runId);
   await removeRunNetworks(runId);
