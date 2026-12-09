@@ -1,6 +1,6 @@
 # @evorca/agent-skills
 
-The `skills` agent, the [`react`](../react/README.md) baseline with a skill library that it improves itself. Claude investigates the telemetry in a ReAct loop with a bash tool, and reports the root causes with a `submit_answer` tool. The scripts that it saves in `/skills` persist from one task of a scenario to the next. After each answer, the model reflects on the investigation and adds or fixes scripts there.
+The `skills` agent, the [`react`](../react/README.md) baseline with a skill library that it improves itself. Claude investigates the telemetry in a ReAct loop with a bash tool, and reports the root causes with a `submit_answer` tool. The scripts that it saves in `/skills` persist from one task of a scenario to the next. After each answer, the model sees how the answer is scored, reflects on the investigation, and adds or fixes scripts and lessons there. A run can also use a library from an earlier run without changing it.
 
 The loop, the tools, the limits of the investigation, and the domain knowledge are those of `react`. The two agents differ in the library and the reflection, so a difference between their results measures those two.
 
@@ -9,14 +9,15 @@ The loop, the tools, the limits of the investigation, and the domain knowledge a
 - Answering an OpenRCA task from the telemetry. The model runs shell commands, Python, pandas, and DuckDB over `/data`, and submits one root cause for each failure.
 - Giving the model the same domain knowledge that RCA-Agent, OpenRCA's published baseline, gives its model. `background.json` holds it, and a script makes it from RCA-Agent's prompts at the pinned OpenRCA commit.
 - Keeping a library of skills: scripts that hold a method, such as finding the container with the highest CPU use in a time window. The first message of each task shows the library, and the system prompt asks the model to run a skill that fits before it writes the same code again.
-- Reflecting after the answer. In the same conversation, the model gets up to 10 more tool calls to save repeated steps as scripts, fix the skills that failed, and keep `/skills/README.md` current.
+- Reflecting after the answer. In the same conversation, the model gets up to 10 more tool calls to save repeated steps as scripts, fix the skills that failed, and keep `/skills/README.md` and `/skills/LESSONS.md` current.
+- Keeping lessons: `/skills/LESSONS.md` holds at most 20 short rules about diagnosing the system, such as how a kind of failure shows in the telemetry. The first message of each task shows its first 6,000 characters, before the list of files.
 - Recording each task for analysis. The agent writes every model response and every tool call as it happens, with the part of the task that the call belongs to, and a summary of the steps, the tokens, the cost, and the library before and after the task.
 
 ## Non-goals
 
 - Domain hints beyond RCA-Agent's prompt. The prompt is not tuned on the answer keys, and the agent never reads `query.csv` or `record.csv`.
 - Memory of findings. The reflection asks for methods and forbids recording an issue's answer, its time window, or a conclusion about a component. Tasks that share a failure window ask about the same failure, so a recorded finding could answer a later task. Nothing enforces the rule: check the library of a run before you trust its results.
-- Feedback on the answer. The model never learns whether its answer was correct, so the reflection uses only what the investigation showed.
+- Feedback before the answer. While learning, the model sees the task's scoring points, which name the true root cause, only after it submitted its answer. A task that learns is therefore a training task for every task after it: measure accuracy on tasks that run with a frozen library, on failure windows that no learning task covered.
 - Streaming or context compaction.
 - Enforcing the budget. The model proxy refuses requests past the budget. The agent only wraps up before that point.
 
@@ -30,6 +31,7 @@ The container needs:
 - `/data`, read-only, the scenario's telemetry.
 - `/out`, writable.
 - `/tmp`, writable, where the bash session starts. Files there count toward the container's memory.
+- `/feedback`, read-only, only while learning. The runner writes `feedback.json` there, with the task's scoring points, once `/out/prediction.json` exists. The agent waits up to 20 seconds for it before the reflection.
 - `/skills`, writable, the library. `evorca evaluate` mounts the folder `skills/` of the run's folder there for every task of the scenario, and runs one task at a time, in the order of `query.csv`.
 - A network that reaches the Messages API at `ANTHROPIC_BASE_URL`, with the key in `ANTHROPIC_API_KEY`.
 
@@ -42,6 +44,7 @@ The environment:
 | `EVORCA_TASK_BUDGET_USD`      | Optional. At 80% of this cost, the agent asks for the answer. At 95%, it reflects no more. |
 | `EVORCA_TASK_TIMEOUT_SECONDS` | Optional. At 80% of this time, the agent asks for the answer. At 90%, it reflects no more. |
 | `EVORCA_SEED`                 | Recorded in the summary. The model takes no seed, so two runs can answer differently.      |
+| `EVORCA_SKILLS_MODE`          | `learning`, the default, or `frozen`. See [Learning and frozen](#learning-and-frozen).     |
 
 The bash session gets the same environment without the `ANTHROPIC_` and `EVORCA_` variables.
 
@@ -65,6 +68,15 @@ The process exits with 0 whenever the loop ends, with or without an answer. It e
 The reflection ends when the model ends its turn without a tool call (`done`), after its tenth tool call (`steps`), at 95% of the budget (`budget`), or at 90% of the time (`time`). A refusal, a full output or context, or an API error also ends it (`cut-short`). The submitted answer stands in every case.
 
 The library belongs to one scenario of one run. A resumed run keeps it, so a task that runs again finds what the stopped attempt saved.
+
+## Learning and frozen
+
+`EVORCA_SKILLS_MODE` sets what a task does with the library:
+
+- `learning`: after the answer, the agent reads the scoring points from `/feedback/feedback.json`, shows them to the model, and runs the reflection. Without the file, the reflection runs without them.
+- `frozen`: the model uses the library and the lessons, and the task has no reflection and no feedback. The library after the task is the library before it.
+
+`evorca evaluate --skills-from=<run ID>` starts a run with a copy of another run's library, and `--skills-mode` sets the mode. The [`@evorca/cli` README](../../packages/cli/README.md) describes both.
 
 ## The loop
 
