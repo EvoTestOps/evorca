@@ -475,7 +475,7 @@ The command rewrites `optimization.json` after every step, in the way of `run.js
 - `jobs`, `testRepeats`, the `budgets`, the `seed` of every evaluation, `git`, `startedAt`, and `resumes`.
 - `phase`, `optimizing`, `testing`, or `done`, and `stop`, why the optimizing phase stopped: `method`, `usd`, or `metric-calls`.
 - `candidates`: the `id`, the `hash` of its files, the `library` folder's run ID, the `parents`, the `proposal` that wrote it, and the `files`.
-- `evaluations`: the `candidate`, the `purpose`, `search` or `test`, the test `repeat`, the `items`, the `runId`, the `results`, and the `usage`. A result has the task's `scenario` and `row`, its `outcome`, its `metrics`, its `costUsd`, and its `runId`. `results` is `null` until every task of the run has an outcome that no budget caused.
+- `evaluations`: the `candidate`, the `purpose`, `search` or `test`, the test `repeat`, the `items`, the `runId`, the `results`, the `usage`, and `reusedFrom`, the optimization that ran an evaluation which `--seed-from` reused, which costs this one nothing, or `null`. A result has the task's `scenario` and `row`, its `outcome`, its `metrics`, its `costUsd`, and its `runId`. `results` is `null` until every task of the run has an outcome that no budget caused.
 - `proposals`: the `status`, `running`, `ended`, or `abandoned`, the `parents`, the `text` of the answer, the proposed `files`, the `problems` that kept them from running, the `log` folder, and the `usage`.
 - `events`: the method's own log.
 - `best`: the best candidate so far.
