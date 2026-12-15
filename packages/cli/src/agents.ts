@@ -42,6 +42,8 @@ export type Resources = {
  * `resources` limits its container. `jobs` is how many tasks run at once by
  * default. `keepsSkills` mounts one folder at `/skills` in every task of a
  * scenario in a run. {@link SkillsPhase} says whether the tasks may change it.
+ * `folder` names the agent's folder under `agents/`, the agent's name by
+ * default, so two agents can run one image with different settings.
  */
 export type Agent = {
   readonly seesCandidates: boolean;
@@ -51,6 +53,7 @@ export type Agent = {
   readonly resources: Resources;
   readonly jobs: number;
   readonly keepsSkills?: true;
+  readonly folder?: string;
 };
 
 /**
@@ -119,6 +122,16 @@ export const agents = {
     jobs: 1,
     keepsSkills: true,
   },
+  "loglead-skills": {
+    seesCandidates: true,
+    needsTelemetry: true,
+    needsModel: true,
+    timeoutSeconds: 3600,
+    resources: { memoryMiB: 3072, tmpMiB: 1024, cpus: 2, pids: 256 },
+    jobs: 1,
+    keepsSkills: true,
+    folder: "loglead",
+  },
 } satisfies Record<string, Agent>;
 
 /** The name of an agent, such as `random`. */
@@ -128,15 +141,15 @@ export type AgentName = keyof typeof agents;
 export type AgentImage = { readonly tag: string; readonly id: string };
 
 /**
- * Returns the image of the agent in `<agentsDir>/<name>/`. It builds the image
- * unless an image with the folder's hash exists. The hash covers every file in
- * the folder outside `node_modules`.
+ * Returns the image of the agent in `<agentsDir>/<folder>/`. It builds the
+ * image unless an image with the folder's hash exists. The hash covers every
+ * file in the folder outside `node_modules`.
  *
  * @throws Error if `docker build` fails.
  */
-export async function ensureImage(name: AgentName, agentsDir: string): Promise<AgentImage> {
-  const dir = join(agentsDir, name);
-  const tag = `evorca-agent-${name}:${(await hashFolder(dir)).slice(0, 12)}`;
+export async function ensureImage(folder: string, agentsDir: string): Promise<AgentImage> {
+  const dir = join(agentsDir, folder);
+  const tag = `evorca-agent-${folder}:${(await hashFolder(dir)).slice(0, 12)}`;
   const existing = await run("docker", ["image", "inspect", "--format", "{{.Id}}", tag]).catch(
     () => undefined,
   );

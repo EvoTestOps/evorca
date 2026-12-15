@@ -347,7 +347,7 @@ async function evaluateRun(
     return false;
   }
 
-  const image = await ensureImage(name, agentsDir);
+  const image = await ensureImage(agent.folder ?? name, agentsDir);
   const agentRecord: AgentRecord = { name, ...agent, image: image.tag, imageId: image.id };
   const modelId = request.model ?? sameAs?.model?.id ?? runDefaults.model;
   const model: ModelSettings | null = agent.needsModel
