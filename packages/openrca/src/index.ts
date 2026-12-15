@@ -16,5 +16,5 @@ export { openRcaScenarios } from "./scenarios.js";
 export type { OpenRcaScenario } from "./scenarios.js";
 export { splitOf, splits } from "./splits.js";
 export type { Split } from "./splits.js";
-export { difficultyOf, readScoringPoints, readTasks } from "./tasks.js";
+export { difficultyOf, readTasks } from "./tasks.js";
 export type { Difficulty, OpenRcaTask, TaskIndex } from "./tasks.js";

@@ -17,7 +17,6 @@ import {
   openRcaCandidates,
   openRcaScenarios,
   parsePrediction,
-  readScoringPoints,
   readTasks,
   writePredictions,
   type OpenRcaScenario,
@@ -26,6 +25,7 @@ import { answerKeyFiles, fetchOpenRcaData } from "@evorca/openrca/dataset";
 import {
   evaluatorVersions,
   pinnedInputs,
+  readScoringPoints,
   reproduceArchive,
   scoreWithOfficialEvaluator,
   summarize,
