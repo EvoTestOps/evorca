@@ -1,8 +1,8 @@
 /**
- * The models that an agent can call through the model proxy, their prices, and
- * the usage and cost of a task's requests. A task's usage is a fold over the
- * entries of its `requests.jsonl`, so the proxy and a resumed run count it the
- * same way.
+ * The models that an agent can call through the model proxy, the APIs that
+ * serve them, their prices, and the usage and cost of a task's requests. A
+ * task's usage is a fold over the entries of its `requests.jsonl`, so the proxy
+ * and a resumed run count it the same way.
  *
  * @module
  */
@@ -16,6 +16,18 @@ export type Prices = {
   readonly cacheRead: number;
 };
 
+/**
+ * A model's prices, `usdPerMTok`, with the price `table` they belong to, its
+ * `source`, and the day it was `checkedAt`. A table's name changes whenever a
+ * price in it changes.
+ */
+export type PriceList = {
+  readonly table: string;
+  readonly source: string;
+  readonly checkedAt: string;
+  readonly usdPerMTok: Prices;
+};
+
 /** An `output_config.effort` of the Messages API. */
 export type Effort = (typeof efforts)[number];
 
@@ -23,25 +35,91 @@ export type Effort = (typeof efforts)[number];
 export const efforts = ["low", "medium", "high", "xhigh", "max"] as const;
 
 /**
- * Where the prices in `models` come from, and the day they were read. Its `id`
- * changes whenever a price changes.
+ * The APIs that the model proxy forwards to: the name that its messages use, the
+ * URL, and the environment variable that holds the API key.
  */
-export const priceTable = {
-  id: "anthropic-2026-11-17",
+export const providers = {
+  anthropic: {
+    name: "Anthropic API",
+    upstreamUrl: "https://api.anthropic.com",
+    keyVariable: "ANTHROPIC_API_KEY",
+  },
+  fireworks: {
+    name: "Fireworks API",
+    upstreamUrl: "https://api.fireworks.ai/inference",
+    keyVariable: "FIREWORKS_API_KEY",
+  },
+} as const;
+
+/** The name of a provider in `providers`, such as `anthropic`. */
+export type ProviderName = keyof typeof providers;
+
+/** The API key of each provider, or undefined where none is set. */
+export type ApiKeys = { readonly [Name in ProviderName]: string | undefined };
+
+const anthropicPrices = {
+  table: "anthropic-2026-11-17",
   source: "https://platform.claude.com/docs/en/about-claude/pricing",
   checkedAt: "2026-11-17",
 } as const;
 
+const fireworksPrices = {
+  table: "fireworks-2026-12-15",
+  source: "https://fireworks.ai/pricing",
+  checkedAt: "2026-12-15",
+} as const;
+
+/** Fireworks serverless prices: it caches on its own and charges no cache writes. */
+function fireworks(input: number, cacheRead: number, output: number): Prices {
+  return { input, output, cacheWrite5m: 0, cacheWrite1h: 0, cacheRead };
+}
+
 /**
- * The models by API ID, each with its prices and the effort that a request
- * without `output_config.effort` gets.
+ * The models by API ID, each with the provider that serves it, its prices, and
+ * the effort that a request without `output_config.effort` gets.
  */
 export const models = {
   "claude-sonnet-5": {
+    provider: "anthropic",
     defaultEffort: "high",
-    usdPerMTok: { input: 2, output: 10, cacheWrite5m: 2.5, cacheWrite1h: 4, cacheRead: 0.2 },
+    prices: {
+      ...anthropicPrices,
+      usdPerMTok: { input: 2, output: 10, cacheWrite5m: 2.5, cacheWrite1h: 4, cacheRead: 0.2 },
+    },
   },
-} as const satisfies Record<string, { defaultEffort: Effort; usdPerMTok: Prices }>;
+  "accounts/fireworks/models/kimi-k3p1-pro": {
+    provider: "fireworks",
+    defaultEffort: "high",
+    prices: { ...fireworksPrices, usdPerMTok: fireworks(2, 0.2, 10) },
+  },
+  "accounts/fireworks/models/glm-5p3": {
+    provider: "fireworks",
+    defaultEffort: "high",
+    prices: { ...fireworksPrices, usdPerMTok: fireworks(1.4, 0.26, 4.4) },
+  },
+  "accounts/fireworks/models/glm-5p3-flash": {
+    provider: "fireworks",
+    defaultEffort: "high",
+    prices: { ...fireworksPrices, usdPerMTok: fireworks(0.15, 0.03, 0.5) },
+  },
+  "accounts/fireworks/models/deepseek-v4p1-flash-1017": {
+    provider: "fireworks",
+    defaultEffort: "high",
+    prices: { ...fireworksPrices, usdPerMTok: fireworks(0.3, 0.006, 1.2) },
+  },
+  "accounts/fireworks/models/deepseek-v4p1-flash-1214": {
+    provider: "fireworks",
+    defaultEffort: "high",
+    prices: {
+      ...fireworksPrices,
+      source: "https://app.fireworks.ai/models/fireworks/deepseek-v4p1-flash-1214",
+      usdPerMTok: fireworks(0.15, 0.003, 0.6),
+    },
+  },
+} as const satisfies Record<
+  string,
+  { provider: ProviderName; defaultEffort: Effort; prices: PriceList }
+>;
 
 /** The API ID of a model in `models`, such as `claude-sonnet-5`. */
 export type ModelId = keyof typeof models;
@@ -134,6 +212,16 @@ export function costUsd(tokens: Tokens, prices: Prices): number {
     tokens.cacheCreation1hInputTokens * prices.cacheWrite1h +
     tokens.cacheReadInputTokens * prices.cacheRead;
   return Math.round(microDollars * 1000) / 1e9;
+}
+
+/** Returns the share of the input tokens in `tokens` that the cache served, from 0 to 1. */
+export function cacheReadShare(tokens: Tokens): number {
+  const input =
+    tokens.inputTokens +
+    tokens.cacheCreation5mInputTokens +
+    tokens.cacheCreation1hInputTokens +
+    tokens.cacheReadInputTokens;
+  return input === 0 ? 0 : tokens.cacheReadInputTokens / input;
 }
 
 /**

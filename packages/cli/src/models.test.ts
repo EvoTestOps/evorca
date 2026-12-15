@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   addUsage,
+  cacheReadShare,
   costUsd,
   models,
   noUsage,
@@ -11,7 +12,7 @@ import {
   type Tokens,
 } from "./models.js";
 
-const prices = models["claude-sonnet-5"].usdPerMTok;
+const prices = models["claude-sonnet-5"].prices.usdPerMTok;
 const none: Tokens = {
   inputTokens: 0,
   outputTokens: 0,
@@ -30,6 +31,28 @@ describe("models", () => {
       cacheRead: 2 * 0.1,
     });
   });
+
+  it.each<[string, number, number, number]>([
+    ["accounts/fireworks/models/kimi-k3p1-pro", 2, 0.2, 10],
+    ["accounts/fireworks/models/glm-5p3", 1.4, 0.26, 4.4],
+    ["accounts/fireworks/models/glm-5p3-flash", 0.15, 0.03, 0.5],
+    ["accounts/fireworks/models/deepseek-v4p1-flash-1017", 0.3, 0.006, 1.2],
+    ["accounts/fireworks/models/deepseek-v4p1-flash-1214", 0.15, 0.003, 0.6],
+  ])(
+    "prices %s at $%f in, $%f cached, and $%f out, with no cache writes",
+    (id, input, cacheRead, output) => {
+      const model = Object.entries(models).find(([key]) => key === id)?.[1];
+
+      expect(model?.provider).toBe("fireworks");
+      expect(model?.prices.usdPerMTok).toEqual({
+        input,
+        output,
+        cacheWrite5m: 0,
+        cacheWrite1h: 0,
+        cacheRead,
+      });
+    },
+  );
 });
 
 describe("costUsd", () => {
@@ -91,6 +114,25 @@ describe("tokensOf", () => {
       cacheCreation5mInputTokens: 50,
       cacheCreation1hInputTokens: 0,
       cacheReadInputTokens: 0,
+    });
+  });
+
+  it("reads the usage that Fireworks reports, whose input leaves out the cache reads", () => {
+    const usage = {
+      input_tokens: 120,
+      output_tokens: 21,
+      cache_creation_input_tokens: 0,
+      cache_read_input_tokens: 3315,
+      cache_creation: null,
+      service_tier: null,
+      inference_geo: null,
+    };
+
+    expect(tokensOf(usage)).toEqual({
+      ...none,
+      inputTokens: 120,
+      outputTokens: 21,
+      cacheReadInputTokens: 3315,
     });
   });
 
@@ -180,5 +222,19 @@ describe("usageOfLog", () => {
       costUsd: 1.2,
     });
     expect(addUsage(noUsage, one, prices)).toEqual(one);
+  });
+});
+
+describe("cacheReadShare", () => {
+  it("gives the share of every input token that the cache served", () => {
+    const tokens = {
+      ...none,
+      inputTokens: 100,
+      cacheCreation5mInputTokens: 300,
+      cacheReadInputTokens: 600,
+    };
+
+    expect(cacheReadShare(tokens)).toBe(0.6);
+    expect(cacheReadShare(none)).toBe(0);
   });
 });

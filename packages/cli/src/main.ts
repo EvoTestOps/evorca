@@ -25,12 +25,13 @@
  * without a run ID. With the ID of a run that does not exist, it exits with
  * code 1.
  *
- * The command takes the real API key from `ANTHROPIC_API_KEY` and then deletes
- * the variable, so no Docker command, container, or evaluator that it starts
- * inherits the key. `pnpm evorca` loads the variable from `.env` at the
- * repository root if the file exists. `EVORCA_UPSTREAM_URL` replaces the
- * Anthropic API for the model proxy, such as with a mock. It must use https,
- * or http on a loopback address, so the key never crosses a network in clear.
+ * The command takes the real API keys from `ANTHROPIC_API_KEY` and
+ * `FIREWORKS_API_KEY` and then deletes the variables, so no Docker command,
+ * container, or evaluator that it starts inherits a key. `pnpm evorca` loads
+ * the variables from `.env` at the repository root if the file exists.
+ * `EVORCA_UPSTREAM_URL` replaces the API of the model's provider for the model
+ * proxy, such as with a mock. It must use https, or http on a loopback
+ * address, so the key never crosses a network in clear.
  *
  * @module
  */
@@ -41,7 +42,7 @@ import { agents, skillsModes } from "./agents.js";
 import type { Benchmark, FileProgress } from "./benchmarks.js";
 import { driftRuns } from "./drift.js";
 import { evaluate } from "./evaluate.js";
-import { efforts, models } from "./models.js";
+import { efforts, models, providers, type ApiKeys } from "./models.js";
 import { openrca } from "./openrca.js";
 import { methods, optimize } from "./optimize.js";
 import { rcaeval } from "./rcaeval.js";
@@ -50,8 +51,11 @@ import { isRunId, parseRows } from "./runs.js";
 import { stopOnSignals } from "./stop.js";
 import { missingRun } from "./watch-folder.js";
 
-const apiKey = process.env.ANTHROPIC_API_KEY;
-delete process.env.ANTHROPIC_API_KEY;
+const apiKeys: ApiKeys = {
+  anthropic: process.env[providers.anthropic.keyVariable],
+  fireworks: process.env[providers.fireworks.keyVariable],
+};
+for (const { keyVariable } of Object.values(providers)) delete process.env[keyVariable];
 
 const benchmarks = { openrca, rcaeval } satisfies Record<string, Benchmark>;
 
@@ -115,7 +119,7 @@ const commands = {
         flags["task-budget-usd"] === undefined
           ? undefined
           : parseUsd(flags["task-budget-usd"], "--task-budget-usd"),
-      apiKey,
+      apiKeys,
       upstreamUrl: readUpstreamUrl(),
     };
     const stop = new AbortController();
@@ -218,7 +222,7 @@ const commands = {
       effort: flags.effort === undefined ? undefined : chooseEffort(flags.effort),
       taskBudgetUsd: usd("task-budget-usd"),
       seed: readSeed(),
-      apiKey,
+      apiKeys,
       upstreamUrl: readUpstreamUrl(),
       signal: stop.signal,
     }).finally(() => {
@@ -301,7 +305,7 @@ if (positionals.length === 0 && Object.keys(values).length === 0) {
         resume: undefined,
         skillsFrom: undefined,
         skillsMode: undefined,
-        apiKey,
+        apiKeys,
         upstreamUrl,
       }),
   });
@@ -438,8 +442,9 @@ function chooseEffort(text: string) {
   return effort;
 }
 
-function readUpstreamUrl(): string {
-  const url = process.env.EVORCA_UPSTREAM_URL ?? "https://api.anthropic.com";
+function readUpstreamUrl(): string | undefined {
+  const url = process.env.EVORCA_UPSTREAM_URL;
+  if (url === undefined) return undefined;
   const parsed = URL.parse(url);
   const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(parsed?.hostname ?? "");
   const secure = parsed?.protocol === "https:" || (parsed?.protocol === "http:" && loopback);
