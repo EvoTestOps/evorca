@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { createServer } from "node:http";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -297,6 +298,55 @@ describe("optimize with meta-harness", () => {
     expect(record.usage.search.requests).toBe(6);
     expect(record.usage.test.requests).toBe(6);
   });
+});
+
+const hasUv = spawnSync("uv", ["--version"]).status === 0;
+
+describe.skipIf(!hasUv)("optimize with gepa", () => {
+  it(
+    "runs GEPA's loop through the driver until the metric calls run out",
+    { timeout: 300_000 },
+    async () => {
+      const reflection = (): Content => [{ type: "text", text: "```\n# Lessons\n\nbetter\n```" }];
+      const cacheDir = fileURLToPath(new URL("../../../.cache/", import.meta.url));
+      const asked = await request({
+        method: "gepa",
+        methodOptions: {},
+        budgets: { usd: 10, testUsd: 10, metricCalls: 12 },
+        upstreamUrl: await startModelApi(reflection),
+        cacheDir,
+      });
+      const { calls, runner } = fakeRunner();
+
+      expect(await optimize(asked, runner)).toBe(true);
+
+      const record = await recordIn(asked.optimizationsDir);
+      expect(record.stop).toBe("metric-calls");
+      expect(record.candidates.map((candidate) => candidate.files["LESSONS.md"])).toEqual([
+        "# Lessons\n\nNo lessons yet.\n",
+        "# Lessons\n\nbetter",
+      ]);
+      expect(record.candidates[1]).toMatchObject({ parents: [0], proposal: 0 });
+      expect(record.best).toBe(1);
+      expect(calls.map((spec) => rowsOf(spec).sort())).toEqual([
+        [3, 4, 5],
+        [0, 1, 2],
+        [0, 1, 2],
+        [3, 4, 5],
+        [6, 7, 8],
+        [6, 7, 8],
+        [6, 7, 8],
+        [6, 7, 8],
+      ]);
+      expect(record.events.map((event) => event.gepa)).toContain("on_candidate_accepted");
+      const prompt = await readFile(
+        join(asked.optimizationsDir, record.id, record.proposals[0]?.log ?? "", "prompt.md"),
+        "utf8",
+      );
+      expect(prompt).toContain("Find the cause of task 0.");
+      expect(prompt).toContain('{"answer":0}');
+    },
+  );
 });
 
 describe("optimize", () => {
