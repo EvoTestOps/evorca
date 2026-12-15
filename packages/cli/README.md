@@ -397,7 +397,7 @@ Relative paths are resolved against the folder of the last `cd`. A script's sour
 
 The compliance of a task is LogLead / (LogLead + Bash). `Code` and `Unknown` are counted and shown, and they stay out of the share. A task without logs shows `n/a (no logs)`: OpenRCA's `telecom` has no log files, as the pinned telemetry of `@evorca/openrca` lists, and an RCAEval case has logs when its instruction lists `logs.parquet`. A task with logs and no log step shows `-`. The compliance of a run pools the log steps of its tasks with logs.
 
-The rule is conservative: a bash call counts as reading logs only when a command names a log path, so `find /tmp/logs | xargs grep ERROR` and paths built at run time are not counted. `Bash` is therefore a lower bound, and the compliance an upper bound.
+The rule reads what a command names, not what it does with it. It misses a read of logs whose path the command does not name, such as `find /tmp/logs | xargs grep ERROR` or a path built at run time, which makes `Bash` too low. It counts code that names a log path but reads only its schema, such as DuckDB's `DESCRIBE` of `logs.parquet`, which makes `Bash` too high.
 
 ### Watch a run
 
