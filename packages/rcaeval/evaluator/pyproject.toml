@@ -1,0 +1,13 @@
+[project]
+name = "rcaeval-evaluator"
+version = "0.0.0"
+requires-python = "==3.12.*"
+dependencies = [
+  "rcaeval==1.12.3",
+  "networkx>=3.4,<4",
+  "numpy>=2.3.3,<3",
+  "pandas>=2.3.3,<4",
+  "requests>=2.32",
+  "scikit-learn>=1.7.2",
+  "tqdm>=4.66",
+]
