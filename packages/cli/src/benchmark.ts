@@ -22,7 +22,7 @@ import {
 } from "@evorca/openrca";
 import { agents, type AgentName } from "./agents.js";
 import { efforts, models, type Effort, type ModelId } from "./models.js";
-import { runDefaults, type EvaluateRequest } from "./openrca.js";
+import { runDefaults, type EvaluateRequest } from "./evaluate.js";
 import { allScenarios, isFinished, isRunId, readRuns, type RunRecord, type Rows } from "./runs.js";
 
 /**

@@ -38,7 +38,7 @@ import { openRcaScenarios } from "@evorca/openrca";
 import { answerKeyFiles, fetchOpenRcaData, type FileProgress } from "@evorca/openrca/dataset";
 import { agents } from "./agents.js";
 import { efforts, models } from "./models.js";
-import { evaluateOpenRca, reproduceOpenRca } from "./openrca.js";
+import { evaluateOpenRca, reproduceOpenRca } from "./evaluate.js";
 import { reportRuns } from "./report.js";
 import { isRunId, parseRows } from "./runs.js";
 import { stopOnSignals } from "./stop.js";
