@@ -5,38 +5,35 @@
  * lists the lines of a step, and `planOf` turns the pick into the request for
  * `evorca evaluate` and the command that repeats it.
  *
- * A task shows only its row, task index, difficulty, and instruction. The
- * picker never reads the scoring points or `record.csv`.
+ * A task shows only its row, label, group, and instruction, so the picker
+ * never shows an answer.
  *
  * @module
  */
-import { existsSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
-import {
-  difficultyOf,
-  readTasks,
-  type Difficulty,
-  type OpenRcaScenario,
-  type OpenRcaTask,
-} from "@evorca/openrca";
 import { agents, type AgentName } from "./agents.js";
+import { hasTelemetry, type Benchmark, type Task } from "./benchmarks.js";
 import { efforts, models, type Effort, type ModelId } from "./models.js";
-import { runDefaults, type EvaluateRequest } from "./openrca.js";
-import { allScenarios, isFinished, isRunId, readRuns, type RunRecord, type Rows } from "./runs.js";
+import { runDefaults, type EvaluateRequest } from "./evaluate.js";
+import { isFinished, isRunId, readRuns, type RunRecord, type Rows } from "./runs.js";
 
 /**
- * A scenario of the benchmark: its tasks, none without `query.csv`, and
- * whether its telemetry is on disk.
+ * A scenario of the benchmark: its tasks, none while they are not on disk, and
+ * whether their telemetry is on disk.
  */
 export type ScenarioData = {
-  readonly scenario: OpenRcaScenario;
-  readonly tasks: readonly OpenRcaTask[];
+  readonly scenario: string;
+  readonly tasks: readonly Task[];
   readonly telemetry: boolean;
 };
 
-/** What the picker offers: the scenarios, and the runs on disk that the cost estimate learns from. */
+/**
+ * What the picker offers: the scenarios of `benchmark`, and the runs on disk
+ * that the cost estimate learns from.
+ */
 export type Catalog = {
+  readonly benchmark: Benchmark;
   readonly scenarios: readonly ScenarioData[];
   readonly runs: readonly RunRecord[];
 };
@@ -67,17 +64,18 @@ export type Step = (typeof steps)[number];
 export type Picker = {
   readonly step: Step;
   readonly cursor: number;
-  readonly scenarios: ReadonlySet<OpenRcaScenario>;
-  readonly rows: ReadonlyMap<OpenRcaScenario, ReadonlySet<number>>;
+  readonly scenarios: ReadonlySet<string>;
+  readonly rows: ReadonlyMap<string, ReadonlySet<number>>;
   readonly settings: Settings;
   readonly seed: number;
 };
 
 /**
- * A key of the picker. A difficulty chooses the tasks of that difficulty in
- * the scenario under the cursor, or drops them if all are chosen.
+ * A key of the picker. A `group` chooses the tasks of that group in the
+ * scenario under the cursor, or drops them if all are chosen.
  */
-export type Action = "up" | "down" | "toggle" | "left" | "right" | "next" | "back" | Difficulty;
+export type Action =
+  "up" | "down" | "toggle" | "left" | "right" | "next" | "back" | { readonly group: string };
 
 /**
  * One line of a step. A `problem` says why the line cannot be chosen, and
@@ -92,16 +90,11 @@ export type Item =
     }
   | {
       readonly kind: "group";
-      readonly scenario: OpenRcaScenario;
+      readonly scenario: string;
       readonly chosen: number;
       readonly tasks: number;
     }
-  | {
-      readonly kind: "task";
-      readonly task: OpenRcaTask;
-      readonly difficulty: Difficulty;
-      readonly chosen: boolean;
-    }
+  | { readonly kind: "task"; readonly task: Task; readonly chosen: boolean }
   | { readonly kind: "setting"; readonly label: string; readonly value: string };
 
 /**
@@ -110,7 +103,7 @@ export type Item =
  */
 export type Plan = Pick<
   EvaluateRequest,
-  "scenarios" | "model" | "effort" | "budgetUsd" | "taskBudgetUsd"
+  "benchmark" | "scenarios" | "model" | "effort" | "budgetUsd" | "taskBudgetUsd"
 > & {
   readonly agent: AgentName;
   readonly runs: number;
@@ -145,27 +138,28 @@ const agentNames = Object.keys(agents).filter((name): name is AgentName => name 
 const modelIds = Object.keys(models).filter((id): id is ModelId => id in models);
 
 /**
- * Reads what the picker offers: the tasks and the telemetry of each scenario
- * in `dataDir`, and the `run.json` of each run in `runsDir`.
+ * Reads what the picker offers of `benchmark`: the tasks and the telemetry of
+ * each scenario in `dataDir`, and the `run.json` of each run in `runsDir`.
  *
- * @throws Error if a `query.csv` or a `run.json` exists but cannot be read.
+ * @throws Error if the tasks of a scenario or a `run.json` exist but cannot be read.
  */
-export async function readCatalog(dataDir: string, runsDir: string): Promise<Catalog> {
-  const scenarios = await Array.fromAsync(allScenarios, async (scenario) => ({
-    scenario,
-    tasks: existsSync(join(dataDir, scenario, "query.csv"))
-      ? await readTasks(scenario, dataDir)
-      : [],
-    telemetry: existsSync(join(dataDir, scenario, "telemetry")),
-  }));
+export async function readCatalog(
+  benchmark: Benchmark,
+  dataDir: string,
+  runsDir: string,
+): Promise<Catalog> {
+  const scenarios = await Array.fromAsync(benchmark.scenarios, async (scenario) => {
+    const tasks = (await benchmark.readTasks(scenario, dataDir)) ?? [];
+    return { scenario, tasks, telemetry: hasTelemetry(tasks) };
+  });
   const runs: RunRecord[] = [];
-  for (const scenario of allScenarios) {
+  for (const scenario of benchmark.scenarios) {
     const ids = await readdir(join(runsDir, scenario)).catch(() => []);
     for (const id of ids.filter(isRunId)) {
       runs.push(...(await readRuns(runsDir, id, [scenario])).values());
     }
   }
-  return { scenarios, runs };
+  return { benchmark, scenarios, runs };
 }
 
 /** The picker at its first step, with no scenario chosen, every task chosen, and the default settings. */
@@ -199,7 +193,10 @@ export function itemsOf(picker: Picker, catalog: Catalog): Item[] {
       kind: "scenario",
       data,
       chosen: picker.scenarios.has(data.scenario),
-      problem: data.tasks.length > 0 ? undefined : `Fetch its tasks with ${fetch([data.scenario])}`,
+      problem:
+        data.tasks.length > 0
+          ? undefined
+          : `Fetch its tasks with ${fetch(catalog.benchmark, [data.scenario])}`,
     }));
   }
   if (picker.step === "tasks") {
@@ -207,12 +204,7 @@ export function itemsOf(picker: Picker, catalog: Catalog): Item[] {
       const rows = picker.rows.get(scenario) ?? new Set();
       return [
         { kind: "group", scenario, chosen: rows.size, tasks: tasks.length },
-        ...tasks.map((task): Item => ({
-          kind: "task",
-          task,
-          difficulty: difficultyOf[task.taskIndex],
-          chosen: rows.has(task.row),
-        })),
+        ...tasks.map((task): Item => ({ kind: "task", task, chosen: rows.has(task.row) })),
       ];
     });
   }
@@ -282,7 +274,7 @@ export function update(
   return flip(
     picker,
     scenario,
-    tasks.filter((task) => difficultyOf[task.taskIndex] === action),
+    tasks.filter((task) => task.group === action.group),
   );
 }
 
@@ -297,6 +289,7 @@ export function planOf(picker: Picker, catalog: Catalog): Plan {
     ? { model, effort, budgetUsd, taskBudgetUsd }
     : { model: undefined, effort: undefined, budgetUsd: undefined, taskBudgetUsd: undefined };
   return {
+    benchmark: catalog.benchmark,
     scenarios: covered.map(({ scenario }) => scenario),
     rows: new Map(
       covered.flatMap(({ scenario, rows, tasks }) =>
@@ -326,7 +319,7 @@ export function commandOf(plan: Plan, room: number = commandColumns): string {
     "pnpm",
     "evorca",
     "evaluate",
-    "--benchmark=openrca",
+    `--benchmark=${plan.benchmark.name}`,
     `--agent=${plan.agent}`,
     ...plan.scenarios.map((scenario) => `--scenario=${scenario}`),
     ...[...plan.rows].flatMap(([scenario, rows]) =>
@@ -389,10 +382,10 @@ function agentProblem(picker: Picker, catalog: Catalog): string | undefined {
     .filter((data) => !data.telemetry)
     .map((data) => data.scenario);
   if (!agents[agent].needsTelemetry || missing.length === 0) return undefined;
-  return `Fetch the telemetry that ${agent} reads with ${fetch(missing)}`;
+  return `Fetch the telemetry that ${agent} reads with ${fetch(catalog.benchmark, missing)}`;
 }
 
-function rowFlags(scenario: OpenRcaScenario, rows: readonly number[], width: number): string[] {
+function rowFlags(scenario: string, rows: readonly number[], width: number): string[] {
   const flags: string[] = [];
   for (const row of rows) {
     const last = flags.at(-1);
@@ -403,9 +396,9 @@ function rowFlags(scenario: OpenRcaScenario, rows: readonly number[], width: num
   return flags;
 }
 
-function fetch(scenarios: readonly OpenRcaScenario[]): string {
+function fetch({ name }: Benchmark, scenarios: readonly string[]): string {
   const flags = scenarios.map((scenario) => `--scenario=${scenario}`).join(" ");
-  return `pnpm evorca fetch --benchmark=openrca ${flags}`;
+  return `pnpm evorca fetch --benchmark=${name} ${flags}`;
 }
 
 function shownSettings(current: Settings): (keyof Settings)[] {
@@ -422,7 +415,7 @@ function changed<K extends keyof Settings>(current: Settings, name: K, by: 1 | -
   return { ...current, [name]: settings[name].change(current[name], by) };
 }
 
-function flip(picker: Picker, scenario: OpenRcaScenario, tasks: readonly OpenRcaTask[]): Picker {
+function flip(picker: Picker, scenario: string, tasks: readonly Task[]): Picker {
   const rows = new Set(picker.rows.get(scenario));
   const choose = !tasks.every((task) => rows.has(task.row));
   for (const { row } of tasks) {

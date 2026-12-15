@@ -7,16 +7,15 @@
  *
  * @module
  */
-import type { TaskIndex } from "@evorca/openrca";
-import type { ScoredRow, Summary } from "@evorca/openrca/scoring";
 import type { Outcome } from "./agents.js";
+import type { Summary } from "./benchmarks.js";
 import { isRecord } from "./models.js";
 import type { RunRecord, TaskRecord } from "./runs.js";
 
-/** A task of the run that the board shows: its row, its kind, and its state. */
+/** A task of the run that the board shows: its row, its label, and its state. */
 export type BoardTask = {
   readonly row: number;
-  readonly taskIndex: TaskIndex | undefined;
+  readonly label: string | undefined;
   readonly state: TaskState;
 };
 
@@ -33,15 +32,15 @@ export type TaskState =
 /**
  * What the folder of a run holds at one moment. `plan` lists the tasks of the
  * scenario, undefined when its data is missing. `running` gives the cost so
- * far of each task that has a folder but no record. `scores` is the content
- * of `scores.json`, undefined until the run is scored.
+ * far of each task that has a folder but no record. `scores` holds the summary
+ * in `scores.json`, undefined until the run is scored.
  */
 export type RunState = {
   readonly folder: string;
   readonly record: RunRecord;
-  readonly plan: readonly { readonly row: number; readonly taskIndex: TaskIndex }[] | undefined;
+  readonly plan: readonly { readonly row: number; readonly label: string }[] | undefined;
   readonly running: ReadonlyMap<number, number>;
-  readonly scores: { readonly summary: Summary; readonly scores: readonly ScoredRow[] } | undefined;
+  readonly scores: { readonly summary: Summary } | undefined;
 };
 
 /** Which task to show: the live task, or the task on a row that the user picked. */
@@ -85,10 +84,12 @@ export type Feed = readonly FeedEntry[];
 /**
  * Returns the tasks of the run in row order. They are the rows the run covers,
  * or else every task of the plan, or else the tasks with a record or a folder.
+ * A task's label comes from its record, in the field `labelField`, or else
+ * from the plan.
  */
-export function boardOf({ record, plan, running }: RunState): BoardTask[] {
+export function boardOf({ record, plan, running }: RunState, labelField: string): BoardTask[] {
   const records = new Map(record.tasks.map((task) => [task.row, task]));
-  const kinds = new Map(plan?.map((task) => [task.row, task.taskIndex]));
+  const labels = new Map(plan?.map((task) => [task.row, task.label]));
   const rows = record.rows ??
     plan?.map((task) => task.row) ?? [...records.keys(), ...running.keys()];
   return [...new Set(rows)]
@@ -102,7 +103,9 @@ export function boardOf({ record, plan, running }: RunState): BoardTask[] {
           : costUsd !== undefined
             ? { kind: "running", costUsd: record.model === null ? undefined : costUsd }
             : { kind: "pending" };
-      return { row, taskIndex: done?.taskIndex ?? kinds.get(row), state };
+      const recorded = done?.[labelField];
+      const label = typeof recorded === "string" ? recorded : labels.get(row);
+      return { row, label, state };
     });
 }
 

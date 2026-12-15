@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import { captureConsole, followRuns, type LogLine } from "./evaluate-view.js";
+import { openrca } from "./openrca.js";
 import { runRecord, runsFolder } from "./watch-fixtures.js";
 
 describe("captureConsole", () => {
@@ -27,6 +28,7 @@ describe("followRuns", () => {
   it("waits for the run that the evaluation starts, then shows it even when a newer run exists", async () => {
     const folder = await runsFolder();
     const { read, onRun } = followRuns({
+      benchmark: openrca,
       runsDir: folder.runsDir,
       dataDir: join(folder.runsDir, "no-data"),
       scenarios: ["telecom"],

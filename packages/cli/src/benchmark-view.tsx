@@ -25,6 +25,7 @@ import {
   type Plan,
   type Step,
 } from "./benchmark.js";
+import type { Benchmark } from "./benchmarks.js";
 import { gutter, Hints, palette } from "./parts.js";
 
 /**
@@ -47,9 +48,6 @@ const actions: Readonly<Record<string, Action>> = {
   right: "right",
   return: "next",
   escape: "back",
-  e: "easy",
-  m: "middle",
-  h: "hard",
 };
 const titles: Readonly<Record<Step, string>> = {
   scenarios: "Scenarios",
@@ -57,7 +55,9 @@ const titles: Readonly<Record<Step, string>> = {
   agent: "Agent and runs",
   confirm: "Run",
 };
-const hints: Readonly<Record<Step, readonly (readonly [string, string])[]>> = {
+const hints = (
+  groups: Benchmark["groups"],
+): Readonly<Record<Step, readonly (readonly [string, string])[]>> => ({
   scenarios: [
     ["↑↓", "move"],
     ["space", "choose"],
@@ -67,7 +67,7 @@ const hints: Readonly<Record<Step, readonly (readonly [string, string])[]>> = {
   tasks: [
     ["↑↓", "move"],
     ["space", "choose"],
-    ["e m h", "easy, middle, hard"],
+    [Object.keys(groups).join(" "), Object.values(groups).join(", ")],
     ["enter", "next"],
     ["esc", "back"],
   ],
@@ -81,7 +81,7 @@ const hints: Readonly<Record<Step, readonly (readonly [string, string])[]>> = {
     ["enter", "run"],
     ["esc", "back"],
   ],
-};
+});
 const chrome = 8;
 const labelWidth = 8;
 const labelGap = 2;
@@ -92,7 +92,8 @@ export function BenchmarkPicker({ catalog, seed, onCancel, onStart }: BenchmarkP
   const [picker, setPicker] = useState(() => openPicker(catalog, seed));
 
   useKeyboard((key) => {
-    const action = actions[key.name];
+    const group = catalog.benchmark.groups[key.name];
+    const action = actions[key.name] ?? (group === undefined ? undefined : { group });
     if (key.ctrl || key.meta || action === undefined) return;
     const next = update(picker, action, catalog);
     if (next === "cancel") onCancel();
@@ -109,7 +110,7 @@ export function BenchmarkPicker({ catalog, seed, onCancel, onStart }: BenchmarkP
     <box flexDirection="column" flexGrow={1} width="100%">
       <text flexShrink={0}>
         <span fg={palette.bright}>{titles[picker.step]}</span>
-        <span fg={palette.muted}>{`   openrca, step ${step} of 4`}</span>
+        <span fg={palette.muted}>{`   ${catalog.benchmark.name}, step ${step} of 4`}</span>
       </text>
       <box flexDirection="column" flexGrow={1} marginTop={1}>
         {picker.step === "confirm" ? (
@@ -126,7 +127,7 @@ export function BenchmarkPicker({ catalog, seed, onCancel, onStart }: BenchmarkP
         {blocker ?? ""}
       </text>
       <box border={["top"]} borderColor={palette.border} flexShrink={0}>
-        <Hints hints={hints[picker.step]} width={width - 2 * gutter} />
+        <Hints hints={hints(catalog.benchmark.groups)[picker.step]} width={width - 2 * gutter} />
       </box>
     </box>
   );
@@ -159,9 +160,9 @@ function partsOf(item: Item): readonly [dot: string, text: string, note: string]
     case "group":
       return [ink(item.chosen > 0), item.scenario, `${item.chosen} of ${item.tasks} tasks`];
     case "task": {
-      const { row, taskIndex, instruction } = item.task;
-      const label = `  ${String(row).padStart(3, "0")}  ${taskIndex}  ${item.difficulty.padEnd(6)}`;
-      return [ink(item.chosen), label, instruction.replaceAll(/\s+/g, " ")];
+      const { row, label, group = "", instruction } = item.task;
+      const text = `  ${String(row).padStart(3, "0")}  ${label}  ${group.padEnd(6)}`;
+      return [ink(item.chosen), text, instruction.replaceAll(/\s+/g, " ")];
     }
     case "setting":
       return [palette.muted, `${item.label.padEnd(12)} ${item.value}`, ""];

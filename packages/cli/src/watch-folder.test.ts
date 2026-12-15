@@ -1,6 +1,7 @@
 import { readdir, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { openrca } from "./openrca.js";
 import type { RunRecord } from "./runs.js";
 import { missingRun, readRunFolders, type Frame } from "./watch-folder.js";
 import {
@@ -29,6 +30,7 @@ const request = (outputTokens: number) =>
 async function reader(runId?: string) {
   const folder = await runsFolder();
   const read = readRunFolders({
+    benchmark: openrca,
     runsDir: folder.runsDir,
     dataDir: join(folder.runsDir, "no-data"),
     scenarios: ["telecom", "bank"],

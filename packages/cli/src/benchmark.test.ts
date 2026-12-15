@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { OpenRcaScenario, OpenRcaTask, TaskIndex } from "@evorca/openrca";
+import { difficultyOf, openRcaCandidates, type TaskIndex } from "@evorca/openrca";
 import { describe, expect, it } from "vitest";
 import {
   blockerOf,
@@ -16,20 +16,27 @@ import {
   type Catalog,
   type Picker,
 } from "./benchmark.js";
+import type { Task } from "./benchmarks.js";
 import { noUsage } from "./models.js";
+import { openrca } from "./openrca.js";
 import { parseRows, type RunRecord } from "./runs.js";
 import { runRecord, taskRecord } from "./watch-fixtures.js";
 
-function tasks(scenario: OpenRcaScenario, indices: readonly TaskIndex[]): OpenRcaTask[] {
+function tasks(scenario: string, indices: readonly TaskIndex[]): Task[] {
   return indices.map((taskIndex, row) => ({
     scenario,
     row,
-    taskIndex,
+    label: taskIndex,
+    group: difficultyOf[taskIndex],
     instruction: `Find the cause of ${scenario} task ${row}.`,
+    brief: {},
+    candidates: undefined,
+    telemetry: `/data/${scenario}/telemetry`,
   }));
 }
 
 const catalog: Catalog = {
+  benchmark: openrca,
   scenarios: [
     { scenario: "bank", tasks: tasks("bank", ["task_1", "task_5"]), telemetry: false },
     {
@@ -81,7 +88,7 @@ describe("the picker", () => {
       item.kind === "group"
         ? `${item.scenario} ${item.chosen}/${item.tasks}`
         : item.kind === "task"
-          ? `${item.chosen ? "x" : "-"} ${item.task.row} ${item.task.taskIndex} ${item.difficulty}`
+          ? `${item.chosen ? "x" : "-"} ${item.task.row} ${item.task.label} ${item.task.group}`
           : "",
     );
 
@@ -101,8 +108,8 @@ describe("the picker", () => {
   it("drops one task, the tasks of a difficulty in the scenario under the cursor, or a whole scenario", () => {
     const onTelecom = press(bothChosen, "down", "down", "down", "down");
     const oneDropped = press(onTelecom, "toggle");
-    const middleDropped = press(onTelecom, "middle");
-    const middleBack = press(middleDropped, "middle");
+    const middleDropped = press(onTelecom, { group: "middle" });
+    const middleBack = press(middleDropped, { group: "middle" });
     const bankDropped = press(bothChosen, "toggle");
 
     expect(planOf(oneDropped, catalog).rows).toEqual(new Map([["telecom", [1, 2, 3, 4]]]));
@@ -113,7 +120,7 @@ describe("the picker", () => {
 
   it("chooses every task of a difficulty when some of them are dropped", () => {
     const onTelecom = press(bothChosen, "down", "down", "down", "down");
-    const picker = press(onTelecom, "toggle", "easy");
+    const picker = press(onTelecom, "toggle", { group: "easy" });
 
     expect(planOf(picker, catalog).rows).toEqual(new Map());
   });
@@ -177,7 +184,7 @@ describe("commandOf", () => {
   });
 
   it("gives the rows that --rows parses back to the plan's", () => {
-    const picker = press(bothChosen, "down", "toggle", "down", "down", "down", "hard");
+    const picker = press(bothChosen, "down", "toggle", "down", "down", "down", { group: "hard" });
     const plan = planOf(picker, catalog);
     const values = oneLine(commandOf(plan))
       .split(" ")
@@ -276,18 +283,43 @@ describe("readCatalog", () => {
     await mkdir(join(runsDir, "telecom", record.runId), { recursive: true });
     await writeFile(join(runsDir, "telecom", record.runId, "run.json"), JSON.stringify(record));
 
-    const read = await readCatalog(dataDir, runsDir);
+    const read = await readCatalog(openrca, dataDir, runsDir);
 
     expect(read.scenarios).toEqual([
       {
         scenario: "bank",
-        tasks: [{ scenario: "bank", row: 0, taskIndex: "task_7", instruction: "Find it all." }],
+        tasks: [
+          {
+            scenario: "bank",
+            row: 0,
+            label: "task_7",
+            group: "hard",
+            instruction: "Find it all.",
+            brief: { scenario: "bank", row: 0, taskIndex: "task_7", instruction: "Find it all." },
+            candidates: openRcaCandidates.bank,
+            telemetry: join(dataDir, "bank", "telemetry"),
+          },
+        ],
         telemetry: false,
       },
       {
         scenario: "telecom",
         tasks: [
-          { scenario: "telecom", row: 0, taskIndex: "task_2", instruction: "Find the reason." },
+          {
+            scenario: "telecom",
+            row: 0,
+            label: "task_2",
+            group: "easy",
+            instruction: "Find the reason.",
+            brief: {
+              scenario: "telecom",
+              row: 0,
+              taskIndex: "task_2",
+              instruction: "Find the reason.",
+            },
+            candidates: openRcaCandidates.telecom,
+            telemetry: join(dataDir, "telecom", "telemetry"),
+          },
         ],
         telemetry: true,
       },

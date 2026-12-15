@@ -9,9 +9,8 @@
  */
 import { readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
-import type { OpenRcaScenario } from "@evorca/openrca";
-import type { Summary } from "@evorca/openrca/scoring";
-import { allScenarios, conflicts, isFinished, readRuns, type RunRecord } from "./runs.js";
+import type { Benchmark, Summary } from "./benchmarks.js";
+import { conflicts, isFinished, readRuns, type RunRecord } from "./runs.js";
 
 type FinishedRun = {
   readonly record: RunRecord;
@@ -19,12 +18,11 @@ type FinishedRun = {
   readonly wallSeconds: number;
 };
 
-const levels = ["easy", "middle", "hard", "total"] as const;
-const measures = ["strict", "partial"] as const;
-
 /**
- * Prints the summary of the runs `runIds` for each of `scenarios` that one of
- * them covers. It leaves out each run that `isFinished` rejects, that has no
+ * Prints the summary of the runs `runIds` of `benchmark` for each of
+ * `scenarios` that one of them covers: the mean of each metric over the runs,
+ * for each group of tasks and for all of them, and each run's means over all
+ * tasks. It leaves out each run that `isFinished` rejects, that has no
  * `scores.json`, or that does not cover the scenario, and names it. A
  * scenario's wall time runs to its end from the end of the scenario that ran
  * before it in the same run, or else from the run's start. It prints the
@@ -32,19 +30,24 @@ const measures = ["strict", "partial"] as const;
  * other settings, or if no run of a scenario is finished. The settings are
  * those that a resumed run keeps, except the seed. Otherwise it returns true.
  *
- * @throws Error if a `run.json` or a `scores.json` cannot be parsed.
+ * @throws Error if a `run.json` or a `scores.json` cannot be parsed, or if a
+ *   `scores.json` lacks a mean of the benchmark.
  */
 export async function reportRuns({
+  benchmark,
   runsDir,
   scenarios,
   runIds,
 }: {
+  readonly benchmark: Benchmark;
   readonly runsDir: string;
-  readonly scenarios: readonly OpenRcaScenario[];
+  readonly scenarios: readonly string[];
   readonly runIds: readonly string[];
 }): Promise<boolean> {
-  const runs = new Map<string, Map<OpenRcaScenario, RunRecord>>();
-  for (const runId of runIds) runs.set(runId, await readRuns(runsDir, runId, allScenarios));
+  const runs = new Map<string, Map<string, RunRecord>>();
+  for (const runId of runIds) {
+    runs.set(runId, await readRuns(runsDir, runId, benchmark.scenarios));
+  }
   const missing = [...runs].filter(([, run]) => run.size === 0).map(([runId]) => runId);
   if (missing.length > 0) {
     console.error(`No run ${missing.join(", ")} in ${relative(process.cwd(), runsDir)}.`);
@@ -97,14 +100,15 @@ export async function reportRuns({
       console.error(`${scenario}: no run is finished. ${unfinished.join(", ")} can resume.`);
       reported = false;
     } else {
-      printScenario(scenario, head, finished, unfinished, absent);
+      printScenario(benchmark, scenario, head, finished, unfinished, absent);
     }
   }
   return reported;
 }
 
 function printScenario(
-  scenario: OpenRcaScenario,
+  { groups, metrics }: Benchmark,
+  scenario: string,
   { record, summary }: FinishedRun,
   finished: readonly FinishedRun[],
   unfinished: readonly string[],
@@ -124,11 +128,12 @@ function printScenario(
   console.log("");
   printTable(
     ["Accuracy (%)", "Tasks", "Mean", "SD", "Min", "Max"],
-    levels.flatMap((level) =>
-      measures.map((measure) => {
-        const { mean, sd, min, max } = spread(finished.map((run) => run.summary[level][measure]));
-        const tasks = String(summary[level].tasks);
-        return [`${level} ${measure}`, tasks, ...[mean, sd, min, max].map(percent)];
+    [...Object.values(groups), "total"].flatMap((group) =>
+      Object.keys(metrics).map((metric) => {
+        const means = finished.map((run) => valueIn(run.summary, group, metric));
+        const { mean, sd, min, max } = spread(means);
+        const tasks = String(valueIn(summary, group, "tasks"));
+        return [`${group} ${metric}`, tasks, ...[mean, sd, min, max].map(percent)];
       }),
     ),
   );
@@ -141,13 +146,19 @@ function printScenario(
   const resumed = finished.some((run) => run.record.resumes.length > 0);
   console.log("");
   printTable(
-    ["Run", "Seed", "Strict (%)", "Partial (%)", "Requests", "Cost (USD)", "Wall time"],
+    [
+      "Run",
+      "Seed",
+      ...Object.values(metrics).map((title) => `${title} (%)`),
+      "Requests",
+      "Cost (USD)",
+      "Wall time",
+    ],
     [
       ...finished.map((run) => [
         run.record.runId,
         String(run.record.seed),
-        percent(run.summary.total.strict),
-        percent(run.summary.total.partial),
+        ...Object.keys(metrics).map((metric) => percent(valueIn(run.summary, "total", metric))),
         run.record.usage === null ? "-" : String(run.record.usage.requests),
         run.record.usage === null ? "-" : run.record.usage.costUsd.toFixed(4),
         `${duration(run.wallSeconds)}${run.record.resumes.length > 0 ? "*" : ""}`,
@@ -155,8 +166,7 @@ function printScenario(
       [
         "Mean",
         "",
-        "",
-        "",
+        ...Object.keys(metrics).map(() => ""),
         priced ? (requests / finished.length).toFixed(1) : "-",
         priced ? (cost / finished.length).toFixed(4) : "-",
         duration(seconds / finished.length),
@@ -164,8 +174,7 @@ function printScenario(
       [
         "Total",
         "",
-        "",
-        "",
+        ...Object.keys(metrics).map(() => ""),
         priced ? String(requests) : "-",
         priced ? cost.toFixed(4) : "-",
         duration(seconds),
@@ -173,6 +182,12 @@ function printScenario(
     ],
   );
   if (resumed) console.log("\n* Resumed, so the wall time includes the time between sessions.");
+}
+
+function valueIn(summary: Summary, group: string, field: string): number {
+  const value = summary[group]?.[field];
+  if (value === undefined) throw new Error(`A scores.json has no ${field} for ${group}.`);
+  return value;
 }
 
 function spread(values: readonly number[]) {

@@ -8,6 +8,7 @@ import { testRender } from "@opentui/react/test-utils";
 import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import packageJson from "../package.json" with { type: "json" };
+import { openrca } from "./openrca.js";
 import { palette } from "./parts.js";
 import { parseRows } from "./runs.js";
 import { Shell, type Bench } from "./shell.js";
@@ -31,6 +32,7 @@ let clock: ManualClock;
 let onExit: (lines?: readonly string[], code?: number) => void;
 let wallTime: Date;
 let bench: Bench = {
+  benchmark: openrca,
   dataDir: "/no/data",
   runsDir: "/no/runs",
   evaluate: () => Promise.resolve(true),
@@ -370,6 +372,7 @@ describe("/benchmark", () => {
     );
     await writeFile(join(root, "data", "bank", "query.csv"), query(bankTasks));
     bench = {
+      benchmark: openrca,
       dataDir: join(root, "data"),
       runsDir: join(root, "runs"),
       evaluate: (next) =>

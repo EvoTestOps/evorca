@@ -38,6 +38,7 @@ import {
 import { memo, useEffect, useRef, useState } from "react";
 import { commandOf, readCatalog, type Catalog, type Plan } from "./benchmark.js";
 import { BenchmarkPicker } from "./benchmark-view.js";
+import type { Benchmark } from "./benchmarks.js";
 import { submit, type Entry } from "./commands.js";
 import { captureConsole, followRuns } from "./evaluate-view.js";
 import {
@@ -124,10 +125,11 @@ export async function openShell(bench: Bench): Promise<void> {
 }
 
 /**
- * What `/benchmark` needs: the folders of the benchmark's data and of its
+ * What `/benchmark` needs: the benchmark, the folders of its data and of its
  * runs, and `evaluate`, which runs a plan as `evorca evaluate` does.
  */
 export type Bench = {
+  readonly benchmark: Benchmark;
   readonly dataDir: string;
   readonly runsDir: string;
   readonly evaluate: (
@@ -238,7 +240,7 @@ export function Shell({ directory, wallTime, bench, onExit }: ShellProps) {
   }
 
   function openPicker() {
-    readCatalog(bench.dataDir, bench.runsDir).then(
+    readCatalog(bench.benchmark, bench.dataDir, bench.runsDir).then(
       (catalog) => setScreen({ kind: "picker", catalog, seed: randomInt(2 ** 32) }),
       (error: unknown) => append(error instanceof Error ? error.message : String(error)),
     );

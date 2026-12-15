@@ -11,7 +11,7 @@ The `evorca` command. From the repository root, `pnpm evorca` runs it without a 
 - `evorca evaluate`, which runs an agent from `agents/` on a benchmark's scenarios, one Docker container per task and several tasks at a time, scores the answers, and keeps each run in `data/runs/<benchmark>/<scenario>/` at the repository root. A run that stops can resume from its last finished task. `--runs` repeats a run with the same settings. An agent that calls a model reaches the Anthropic API only through a proxy that holds the API key and the budgets.
 - `evorca report`, which prints the mean, the spread, the cost, and the wall time of finished runs from their folders.
 - `evorca watch`, which shows a run full screen while it runs: its progress, each task as a dot, and the commands, output, and reasoning of one task's agent. It reads the run folder and never changes the run.
-- One benchmark, `openrca`, through [`@evorca/openrca`](../openrca/README.md).
+- One benchmark, `openrca`, through [`@evorca/openrca`](../openrca/README.md). The commands, the shell, and the view run a benchmark through the `Benchmark` of `src/benchmarks.ts`. `src/openrca.ts` gives that of `openrca`, and the `benchmarks` table in `src/main.ts` names it.
 
 ## Non-goals
 
@@ -44,7 +44,7 @@ evorca watch --benchmark=<benchmark> [--scenario=<scenario>...] [<run ID>]
 - `--agent` is required by `evorca evaluate`, unless it resumes a run. The agents are `random`, [`react`](../../agents/react/README.md), and [`loglead`](../../agents/loglead/README.md).
 - `--archive` names a dataset archive on disk and can repeat. `evorca fetch` and `evorca reproduce` read the files of that archive from disk instead of downloading them, and check them in the same way. See [Fetch a scenario](#fetch-a-scenario).
 - `--runs` sets how many complete runs `evorca evaluate` makes, one after another, with the same settings. Without it, the command makes one run. See [Repeat a run](#repeat-a-run).
-- `--rows` limits `evorca evaluate` to some rows of each scenario's `query.csv`, counted from 0, such as `--rows=0,7,21` for a pilot. Without it, the command runs every task. It can repeat, and a value that starts with a scenario, such as `--rows=bank:3,4`, gives the rows of that scenario only. So `--rows=0,7 --rows=bank:3,4` runs rows 0 and 7 of each scenario but `bank`, and rows 3 and 4 of `bank`. The values for one scenario add up, so `--rows=bank:3 --rows=bank:4` also runs rows 3 and 4 of `bank`.
+- `--rows` limits `evorca evaluate` to some rows of each scenario's list of tasks, which for `openrca` is its `query.csv`, counted from 0, such as `--rows=0,7,21` for a pilot. Without it, the command runs every task. It can repeat, and a value that starts with a scenario, such as `--rows=bank:3,4`, gives the rows of that scenario only. So `--rows=0,7 --rows=bank:3,4` runs rows 0 and 7 of each scenario but `bank`, and rows 3 and 4 of `bank`. The values for one scenario add up, so `--rows=bank:3 --rows=bank:4` also runs rows 3 and 4 of `bank`.
 - `--jobs` sets how many tasks `evorca evaluate` runs at once. Without it, the command uses the `jobs` of the run it resumes, or else the agent's `jobs`.
 - `--model` and `--effort` set the model that the agent calls and its effort. The only model is `claude-sonnet-5`, and its default effort is `high`. The efforts are `low`, `medium`, `high`, `xhigh`, and `max`.
 - `--budget-usd` caps what the run spends on the model, in US dollars, and defaults to 50. `--task-budget-usd` caps what each task spends and defaults to 2.
@@ -329,7 +329,7 @@ pnpm evorca watch --benchmark=openrca --scenario=telecom
 
 Without a run ID, the view follows the newest run of the scenario. When a run of a `--runs` series ends, the view moves to the next run as soon as its folder appears. It then shows the live task of that run. With a run ID, it shows only that run, finished or not. For a run ID that no run in those folders has, it prints the newest runs there and exits with code 1. Of a run that covers several scenarios, it shows the scenario with running tasks. It needs a terminal, and it exits with code 1 without one.
 
-The header gives the run of the series, the scenario, the run ID, the model and its effort, the tasks done of the run's tasks, the count of each outcome, what the run has spent against its budget unless its agent calls no model, and the elapsed time, or the time since the last resume. While tasks remain, it estimates the time left from the mean time of a finished task and the number of tasks at a time. It shows the strict and partial accuracy only once the run is scored.
+The header gives the run of the series, the scenario, the run ID, the model and its effort, the tasks done of the run's tasks, the count of each outcome, what the run has spent against its budget unless its agent calls no model, and the elapsed time, or the time since the last resume. While tasks remain, it estimates the time left from the mean time of a finished task and the number of tasks at a time. It shows the mean of each metric of the benchmark, the strict and partial accuracy for `openrca`, only once the run is scored.
 
 Under the header, each task of the run is a dot. A dark dot waits, a blinking dot runs, a lit dot has an answer, and `×` is any other outcome. A highlight marks the task on screen. The line under the dots gives that task's row, its kind, its outcome or state, its time, and its cost.
 
@@ -366,7 +366,7 @@ Each agent has a folder, `agents/<name>/` at the repository root, with a `Docker
 | Field            | Meaning                                                                          |
 | ---------------- | -------------------------------------------------------------------------------- |
 | `seesCandidates` | `/task.json` lists the candidate components and reasons of the scenario.         |
-| `needsTelemetry` | The container gets the scenario's telemetry at `/data`.                          |
+| `needsTelemetry` | The container gets the task's telemetry at `/data`.                              |
 | `needsModel`     | The container calls Claude through the [model proxy](#reach-the-model).          |
 | `timeoutSeconds` | `evorca evaluate` kills the container of a task that runs longer than this time. |
 | `resources`      | The container's `memoryMiB`, `tmpMiB` for `/tmp`, `cpus`, and `pids`.            |
@@ -380,7 +380,7 @@ The container of a task sees:
 
 - `/task.json`, read-only, with the `scenario`, the `row`, the `taskIndex`, the `instruction`, and, if the agent sees candidates, the `candidates` with their `components` and `reasons`. It never holds the scoring points.
 - `/out`, writable. The agent writes its answer to `/out/prediction.json` as OpenRCA prediction JSON, such as `{"1": {"root cause occurrence datetime": "2020-04-11 00:05:00", "root cause component": "docker_003", "root cause reason": "CPU fault"}}`.
-- `/data`, read-only, only if the agent needs telemetry. It is `data/benchmarks/openrca/<scenario>/telemetry/`. The container never sees `query.csv` or `record.csv`, which hold the answers.
+- `/data`, read-only, only if the agent needs telemetry. It is the folder of the task's telemetry, which for `openrca` is `data/benchmarks/openrca/<scenario>/telemetry/`. The container never sees `query.csv` or `record.csv`, which hold the answers.
 - `/tmp`, a folder in memory of `tmpMiB`. Its files count toward the container's memory.
 - `EVORCA_SEED`, the seed of the run, and `EVORCA_TASK_TIMEOUT_SECONDS`, the agent's `timeoutSeconds`.
 - If the agent needs a model, `ANTHROPIC_BASE_URL`, the URL of the model proxy, and `ANTHROPIC_API_KEY`, a token that the proxy accepts only while the task runs. The token is never the real API key. `EVORCA_MODEL` and `EVORCA_EFFORT` name the run's model and effort, and `EVORCA_TASK_BUDGET_USD` gives the task's budget.

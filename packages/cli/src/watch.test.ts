@@ -120,7 +120,7 @@ function stateOf({
   return {
     folder: "/runs/telecom/20261118T094052Z-react",
     record: runRecord({ tasks, rows, usage: { ...noUsage, costUsd: usd } }),
-    plan: Array.from({ length: planned }, (_, row) => ({ row, taskIndex: "task_2" })),
+    plan: Array.from({ length: planned }, (_, row) => ({ row, label: "task_2" })),
     running,
     scores: undefined,
   };
@@ -133,7 +133,7 @@ describe("boardOf", () => {
       running: new Map([[1, 0.25]]),
     });
 
-    expect(boardOf(state).map((task) => [task.row, task.state.kind])).toEqual([
+    expect(boardOf(state, "taskIndex").map((task) => [task.row, task.state.kind])).toEqual([
       [0, "done"],
       [1, "running"],
       [2, "done"],
@@ -144,16 +144,16 @@ describe("boardOf", () => {
   });
 
   it("shows only the rows that the run covers", () => {
-    const board = boardOf(stateOf({ rows: [1, 4] }));
+    const board = boardOf(stateOf({ rows: [1, 4] }), "taskIndex");
 
     expect(board.map((task) => task.row)).toEqual([1, 4]);
   });
 
   it("shows the tasks it knows of when the plan is missing, labeled by their records", () => {
     const state = stateOf({ tasks: [taskRecord(4, "answered", 9)], running: new Map([[7, 0]]) });
-    const board = boardOf({ ...state, plan: undefined });
+    const board = boardOf({ ...state, plan: undefined }, "taskIndex");
 
-    expect(board.map((task) => [task.row, task.taskIndex, task.state.kind])).toEqual([
+    expect(board.map((task) => [task.row, task.label, task.state.kind])).toEqual([
       [4, "task_2", "done"],
       [7, undefined, "running"],
     ]);
@@ -175,7 +175,10 @@ describe("the header", () => {
     const unpriced = { ...state, record: { ...state.record, model: null, usage: null } };
 
     expect(spentUsd(unpriced)).toBeUndefined();
-    expect(boardOf(unpriced)[3]?.state).toEqual({ kind: "running", costUsd: undefined });
+    expect(boardOf(unpriced, "taskIndex")[3]?.state).toEqual({
+      kind: "running",
+      costUsd: undefined,
+    });
   });
 
   it("counts the outcomes, most common first", () => {
@@ -185,7 +188,7 @@ describe("the header", () => {
       taskRecord(2, "answered", 1),
     ];
 
-    expect(outcomeCounts(boardOf(stateOf({ tasks })))).toEqual([
+    expect(outcomeCounts(boardOf(stateOf({ tasks }), "taskIndex"))).toEqual([
       ["answered", 2],
       ["timeout", 1],
     ]);
@@ -198,9 +201,9 @@ describe("the header", () => {
       taskRecord(2, "budget-exhausted", 0),
     ];
 
-    expect(secondsLeft(boardOf(stateOf({ tasks })), 2)).toBe(135);
-    expect(secondsLeft(boardOf(stateOf({})), 2)).toBeUndefined();
-    expect(secondsLeft(boardOf(stateOf({ tasks, planned: 3 })), 2)).toBeUndefined();
+    expect(secondsLeft(boardOf(stateOf({ tasks }), "taskIndex"), 2)).toBe(135);
+    expect(secondsLeft(boardOf(stateOf({}), "taskIndex"), 2)).toBeUndefined();
+    expect(secondsLeft(boardOf(stateOf({ tasks, planned: 3 }), "taskIndex"), 2)).toBeUndefined();
   });
 });
 
@@ -217,15 +220,17 @@ describe("the selection", () => {
         [4, 0],
       ]),
     }),
+    "taskIndex",
   );
   const finished = boardOf(
     stateOf({ tasks: [taskRecord(0, "answered", 1), taskRecord(3, "answered", 1)] }),
+    "taskIndex",
   );
 
   it("shows the running task on the lowest row while live, or else the last done task", () => {
     expect(selectedRow(board, { kind: "live" })).toBe(2);
     expect(selectedRow(finished, { kind: "live" })).toBe(3);
-    expect(selectedRow(boardOf(stateOf({})), { kind: "live" })).toBeUndefined();
+    expect(selectedRow(boardOf(stateOf({}), "taskIndex"), { kind: "live" })).toBeUndefined();
     expect(selectedRow(board, { kind: "task", row: 1 })).toBe(1);
   });
 

@@ -34,11 +34,11 @@
 import { relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { openRcaScenarios } from "@evorca/openrca";
-import { answerKeyFiles, fetchOpenRcaData, type FileProgress } from "@evorca/openrca/dataset";
 import { agents } from "./agents.js";
+import type { Benchmark, FileProgress } from "./benchmarks.js";
+import { evaluate } from "./evaluate.js";
 import { efforts, models } from "./models.js";
-import { evaluateOpenRca, reproduceOpenRca } from "./openrca.js";
+import { openrca } from "./openrca.js";
 import { reportRuns } from "./report.js";
 import { isRunId, parseRows } from "./runs.js";
 import { stopOnSignals } from "./stop.js";
@@ -47,22 +47,11 @@ import { missingRun } from "./watch-folder.js";
 const apiKey = process.env.ANTHROPIC_API_KEY;
 delete process.env.ANTHROPIC_API_KEY;
 
-const benchmarks = {
-  openrca: {
-    scenarios: openRcaScenarios,
-    answerKeys: answerKeyFiles,
-    fetch: fetchOpenRcaData,
-    reproduce: reproduceOpenRca,
-    evaluate: evaluateOpenRca,
-    report: reportRuns,
-  },
-};
-
-type Benchmark = (typeof benchmarks)[keyof typeof benchmarks];
+const benchmarks = { openrca } satisfies Record<string, Benchmark>;
 
 type Invocation = {
   readonly benchmark: Benchmark;
-  readonly scenarios: readonly (keyof Benchmark["scenarios"])[];
+  readonly scenarios: readonly string[];
   readonly runIds: readonly string[];
   readonly flags: Flags;
   readonly dataDir: string;
@@ -77,10 +66,11 @@ const commands = {
     await printProgress(benchmark.fetch({ scenarios, dataDir, localArchives }));
   },
   async reproduce({ benchmark, scenarios, flags, dataDir, cacheDir }: Invocation) {
-    const files = benchmark.answerKeys;
+    const { reproduce } = benchmark;
+    if (reproduce === undefined) fail(`${benchmark.name} publishes no scores to reproduce.`);
     const localArchives = flags.archive ?? [];
-    await printProgress(benchmark.fetch({ scenarios, dataDir, files, localArchives }));
-    if (!(await benchmark.reproduce({ scenarios, dataDir, cacheDir }))) process.exitCode = 1;
+    await printProgress(reproduce.fetch({ scenarios, dataDir, localArchives }));
+    if (!(await reproduce.check({ scenarios, dataDir, cacheDir }))) process.exitCode = 1;
   },
   async evaluate({ benchmark, scenarios, flags, runIds: _, ...dirs }: Invocation) {
     const resume = flags.resume === undefined ? undefined : parseRunId(flags.resume, "--resume");
@@ -95,6 +85,7 @@ const commands = {
     if (typeof rows === "string") fail(rows);
     const options = {
       ...dirs,
+      benchmark,
       scenarios,
       agent,
       runs: flags.runs === undefined ? undefined : parseCount(flags.runs, "--runs"),
@@ -121,11 +112,11 @@ const commands = {
       stop.abort();
     });
     const run = (onRun?: (runId: string) => void) =>
-      benchmark.evaluate({ ...options, signal: stop.signal, onRun });
+      evaluate({ ...options, signal: stop.signal, onRun });
     const fullScreen = !flags.plain && process.stdin.isTTY && process.stdout.isTTY;
     const view = fullScreen ? await import("./evaluate-view.js") : undefined;
     const evaluation =
-      view === undefined ? run() : view.evaluateFullScreen({ ...dirs, scenarios }, run);
+      view === undefined ? run() : view.evaluateFullScreen({ ...dirs, benchmark, scenarios }, run);
     const ok = await evaluation.finally(() => {
       signals.release();
       const stopSignal = signals.received();
@@ -134,9 +125,9 @@ const commands = {
     if (!ok) process.exitCode = 1;
   },
   async report({ benchmark, scenarios, runIds, runsDir }: Invocation) {
-    if (!(await benchmark.report({ scenarios, runIds, runsDir }))) process.exitCode = 1;
+    if (!(await reportRuns({ benchmark, scenarios, runIds, runsDir }))) process.exitCode = 1;
   },
-  async watch({ scenarios, runIds: [runId], dataDir, runsDir }: Invocation) {
+  async watch({ benchmark, scenarios, runIds: [runId], dataDir, runsDir }: Invocation) {
     const missing =
       runId === undefined ? undefined : await missingRun({ runsDir, scenarios }, runId);
     if (missing !== undefined) fail(missing);
@@ -144,7 +135,7 @@ const commands = {
       fail("evorca watch needs an interactive terminal.");
     }
     const { openWatch } = await import("./watch-view.js");
-    await openWatch({ runsDir, dataDir, scenarios, runId: () => runId });
+    await openWatch({ benchmark, runsDir, dataDir, scenarios, runId: () => runId });
   },
 };
 
@@ -174,12 +165,13 @@ const { positionals, values } = parseCommandLine();
 if (positionals.length === 0 && Object.keys(values).length === 0) {
   if (!process.stdin.isTTY || !process.stdout.isTTY) fail("evorca needs an interactive terminal.");
   const { openShell } = await import("./shell.js");
-  const dirs = dirsOf("openrca");
+  const dirs = dirsOf(openrca.name);
   const upstreamUrl = readUpstreamUrl();
   await openShell({
     ...dirs,
+    benchmark: openrca,
     evaluate: (request) =>
-      evaluateOpenRca({
+      evaluate({
         ...dirs,
         ...request,
         jobs: undefined,
@@ -198,17 +190,17 @@ if (positionals.length === 0 && Object.keys(values).length === 0) {
   const name = choose(benchmarks, values.benchmark, "benchmark");
   const benchmark = benchmarks[name];
 
-  const known = Object.keys(benchmark.scenarios);
+  const known = benchmark.scenarios;
   const scenarios = values.scenario ?? known;
-  if (!scenarios.every((scenario) => isKeyOf(benchmark.scenarios, scenario))) {
-    const unknown = scenarios.filter((scenario) => !isKeyOf(benchmark.scenarios, scenario));
+  const unknown = scenarios.filter((scenario) => !known.includes(scenario));
+  if (unknown.length > 0) {
     fail(`Unknown scenario: ${unknown.join(", ")}. Choose from: ${known.join(", ")}`);
   }
 
   await commands[command]({ benchmark, scenarios, runIds, flags: values, ...dirsOf(name) });
 }
 
-function dirsOf(benchmark: keyof typeof benchmarks) {
+function dirsOf(benchmark: string) {
   const root = new URL("../../../", import.meta.url);
   return {
     dataDir: fileURLToPath(new URL(`data/benchmarks/${benchmark}/`, root)),
