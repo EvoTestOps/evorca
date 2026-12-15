@@ -254,6 +254,19 @@ describe("reportRuns", () => {
     expect(err).toContain('model.effort: the run has "low", not "high"');
   });
 
+  it("refuses a learning run and a frozen run of an agent that keeps skills", async () => {
+    const { ok, err } = await report([
+      { record: run("R-1", { skills: { mode: "learning" } }), scores: summary(0.1, 0.2) },
+      {
+        record: run("R-2", { skills: { mode: "frozen", from: "R-0" } }),
+        scores: summary(0.2, 0.3),
+      },
+    ]);
+
+    expect(ok).toBe(false);
+    expect(err).toContain('skills.mode: the run has "frozen", not "learning"');
+  });
+
   it("refuses a run that does not exist", async () => {
     const { ok, err } = await report(
       [{ record: run("R-1"), scores: summary(0.1, 0.2) }],

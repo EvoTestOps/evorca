@@ -8,7 +8,7 @@
 import { readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import type { Agent, AgentName, Outcome } from "./agents.js";
+import type { Agent, AgentName, Outcome, SkillsPhase } from "./agents.js";
 import { isRecord, type Effort, type ModelId, type ModelUsage, type Prices } from "./models.js";
 
 /**
@@ -69,7 +69,8 @@ export type Versions = {
 /**
  * What `run.json` records about the run of one agent on one scenario of a
  * benchmark. `series` is missing unless the run is one of several that
- * `--runs` started. `pinnedInputs` is what the benchmark pins. `rows` is
+ * `--runs` started, and `skills` unless its agent keeps skills.
+ * `pinnedInputs` is what the benchmark pins. `rows` is
  * null when the run covers every task. `model` and `budgetUsd`, the model budget
  * of the whole run over all its scenarios, are null unless the agent calls a
  * model. `jobs` and `budgetUsd` hold the values of the latest session.
@@ -83,6 +84,7 @@ export type RunRecord = {
   readonly scenario: string;
   readonly series?: Series;
   readonly agent: AgentRecord;
+  readonly skills?: SkillsPhase;
   readonly seed: number;
   readonly rows: readonly number[] | null;
   readonly model: ModelSettings | null;
@@ -111,6 +113,14 @@ export function isRunId(text: string): boolean {
 /** The folder of the task on row `row` in the folder of a run. */
 export function taskDirOf(runDir: string, row: number): string {
   return join(runDir, "tasks", String(row).padStart(3, "0"));
+}
+
+/**
+ * The folder that the tasks of a run share at `/skills`, in the folder of the
+ * run, if the run's agent keeps skills.
+ */
+export function skillsDirOf(runDir: string): string {
+  return join(runDir, "skills");
 }
 
 /**
@@ -158,10 +168,11 @@ export function parseRows(values: readonly string[], scenarios: readonly string[
 }
 
 /** The settings of a run that its results depend on. A resumed run keeps each of them. */
-export type Conditions = Pick<RunRecord, "agent" | "seed" | "rows" | "model">;
+export type Conditions = Pick<RunRecord, "agent" | "skills" | "seed" | "rows" | "model">;
 
 const conditionKeys = [
   "agent",
+  "skills",
   "seed",
   "rows",
   "model",

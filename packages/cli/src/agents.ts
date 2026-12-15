@@ -5,7 +5,8 @@
  * `/out/prediction.json`. It has a read-only root file system and no network,
  * except a network to the model proxy if its agent calls a model. It sees the
  * task's telemetry at `/data` only if its agent needs telemetry, and it never
- * sees the files that hold the answers.
+ * sees the files that hold the answers. If its agent keeps skills, it shares a
+ * folder at `/skills` with the other tasks of its scenario in the run.
  *
  * @module
  */
@@ -39,7 +40,8 @@ export type Resources = {
  * task's telemetry at `/data`. `needsModel` lets the container call a
  * model through the model proxy. `timeoutSeconds` bounds each task, and
  * `resources` limits its container. `jobs` is how many tasks run at once by
- * default.
+ * default. `keepsSkills` mounts one folder at `/skills` in every task of a
+ * scenario in a run. {@link SkillsPhase} says whether the tasks may change it.
  */
 export type Agent = {
   readonly seesCandidates: boolean;
@@ -48,7 +50,31 @@ export type Agent = {
   readonly timeoutSeconds: number;
   readonly resources: Resources;
   readonly jobs: number;
+  readonly keepsSkills?: true;
 };
+
+/**
+ * How a run treats the skills of an agent that keeps them.
+ *
+ * While `learning`, each task may change the folder, so the agent finds on
+ * each task what it saved on the tasks before, and it runs one task at a
+ * time, because the order of the tasks decides what each one finds. Once a
+ * task has answered, the runner shows it the benchmark's feedback on the task,
+ * such as OpenRCA's scoring points.
+ *
+ * A `frozen` run mounts the folder read-only and shows no feedback, so it
+ * measures what the skills do on tasks that did not shape them.
+ *
+ * With `from`, the run starts with a copy of the folder that run `from` left.
+ * Without it, the run starts with an empty folder.
+ */
+export type SkillsPhase = {
+  readonly mode: (typeof skillsModes)[number];
+  readonly from?: string;
+};
+
+/** The modes of {@link SkillsPhase}. */
+export const skillsModes = ["learning", "frozen"] as const;
 
 /** The agents by name. Each agent's image builds from `agents/<name>/` at the repository root. */
 export const agents = {
@@ -83,6 +109,15 @@ export const agents = {
     timeoutSeconds: 3600,
     resources: { memoryMiB: 3072, tmpMiB: 1024, cpus: 2, pids: 256 },
     jobs: 2,
+  },
+  skills: {
+    seesCandidates: true,
+    needsTelemetry: true,
+    needsModel: true,
+    timeoutSeconds: 3600,
+    resources: { memoryMiB: 3072, tmpMiB: 1024, cpus: 2, pids: 256 },
+    jobs: 1,
+    keepsSkills: true,
   },
 } satisfies Record<string, Agent>;
 
@@ -165,8 +200,12 @@ export type ModelAccess = {
 /**
  * One task's container. `runId` labels it, `image` is an image ID, and
  * `taskDir` holds the task's `task.json`. `telemetry` is the folder of the
- * task's telemetry. `model` is undefined unless the agent calls a model.
- * `runContainer` creates the task's `out/` folder in `taskDir`.
+ * task's telemetry. `skills` is undefined unless the agent keeps skills: `dir`
+ * is the folder that the container gets at `/skills`, writable unless
+ * `frozen`, and `feedbackDir`, if any, is the folder that it gets read-only at
+ * `/feedback`. `model` is undefined unless the agent calls a model.
+ * `runContainer` creates the task's `out/` folder in `taskDir`, and the
+ * folders of `skills`.
  */
 export type TaskContainer = {
   readonly runId: string;
@@ -175,6 +214,13 @@ export type TaskContainer = {
   readonly agent: Pick<Agent, "needsTelemetry" | "timeoutSeconds" | "resources">;
   readonly taskDir: string;
   readonly telemetry: string;
+  readonly skills:
+    | {
+        readonly dir: string;
+        readonly frozen: boolean;
+        readonly feedbackDir: string | undefined;
+      }
+    | undefined;
   readonly seed: number;
   readonly model: ModelAccess | undefined;
 };
@@ -185,6 +231,9 @@ export type TaskContainer = {
  * agent's limits on memory, `/tmp`, CPU, and processes. It gets `task.json` at
  * `/task.json`, read-only, and `out/` at `/out`, writable. If the agent needs
  * telemetry, it gets the `telemetry` folder at `/data`, read-only.
+ * With `skills`, it gets the skills folder at `/skills`, read-only if frozen,
+ * `EVORCA_SKILLS_MODE` set to `frozen` or `learning`, and the feedback folder,
+ * if any, at `/feedback`, read-only.
  * The seed is in `EVORCA_SEED`, the agent's timeout in
  * `EVORCA_TASK_TIMEOUT_SECONDS`, and the `evorca.run` label holds the run ID.
  *
@@ -194,11 +243,14 @@ export type TaskContainer = {
  * `EVORCA_MODEL`, `EVORCA_EFFORT`, and `EVORCA_TASK_BUDGET_USD`.
  */
 export function dockerRunArgs(container: TaskContainer): string[] {
-  const { runId, name, image, agent, taskDir, telemetry, seed, model } = container;
+  const { runId, name, image, agent, taskDir, telemetry, skills, seed, model } = container;
   const { memoryMiB, tmpMiB, cpus, pids } = agent.resources;
   const env = [
     `EVORCA_SEED=${seed}`,
     `EVORCA_TASK_TIMEOUT_SECONDS=${agent.timeoutSeconds}`,
+    ...(skills === undefined
+      ? []
+      : [`EVORCA_SKILLS_MODE=${skills.frozen ? "frozen" : "learning"}`]),
     ...(model === undefined
       ? []
       : [
@@ -212,6 +264,16 @@ export function dockerRunArgs(container: TaskContainer): string[] {
   const data = agent.needsTelemetry
     ? ["--mount", `type=bind,src=${telemetry},dst=/data,readonly`]
     : [];
+  const skillMounts =
+    skills === undefined
+      ? []
+      : [
+          "--mount",
+          `type=bind,src=${skills.dir},dst=/skills${skills.frozen ? ",readonly" : ""}`,
+          ...(skills.feedbackDir === undefined
+            ? []
+            : ["--mount", `type=bind,src=${skills.feedbackDir},dst=/feedback,readonly`]),
+        ];
   return [
     "run",
     "--rm",
@@ -242,6 +304,7 @@ export function dockerRunArgs(container: TaskContainer): string[] {
     "--mount",
     `type=bind,src=${join(taskDir, "out")},dst=/out`,
     ...data,
+    ...skillMounts,
     ...env.flatMap((variable) => ["--env", variable]),
     image,
   ];
@@ -256,17 +319,24 @@ export type Exit =
 
 /**
  * Runs one task's container, writes its stdout and stderr to `logPath`, and
- * returns how it ended. It first creates the task's `out/` folder, writable by
- * the container's user, and it kills the container after the agent's timeout.
+ * returns how it ended. It first creates the task's `out/` folder and the
+ * folders of `skills`, and makes `out/` and a skills folder that is not frozen
+ * writable by the container's user. It kills the container after the agent's
+ * timeout.
  *
  * @throws Error with the log if Docker cannot start the container, which
  *   `docker run` reports with exit code 125.
  */
 export async function runContainer(container: TaskContainer, logPath: string): Promise<Exit> {
   const outDir = join(container.taskDir, "out");
-  await mkdir(outDir, { recursive: true });
-  // The container's user does not own the folder on the host.
-  await chmod(outDir, 0o777);
+  const { skills } = container;
+  const writable = skills === undefined || skills.frozen ? [outDir] : [outDir, skills.dir];
+  const readable = [skills?.frozen ? skills.dir : undefined, skills?.feedbackDir];
+  for (const dir of [...writable, ...readable]) {
+    if (dir !== undefined) await mkdir(dir, { recursive: true });
+  }
+  // The container's user does not own the folders on the host.
+  for (const dir of writable) await chmod(dir, 0o777);
   await using log = await open(logPath, "w");
   // Detached, so a ctrl+c in the terminal reaches evorca alone, which then removes the containers.
   const child = spawn("docker", dockerRunArgs(container), {

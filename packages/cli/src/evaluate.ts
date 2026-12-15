@@ -7,7 +7,8 @@
  */
 import { execFile } from "node:child_process";
 import { randomInt } from "node:crypto";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { chmod, cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { promisify } from "node:util";
 import {
@@ -18,8 +19,10 @@ import {
   outcomeOf,
   removeRunContainers,
   runContainer,
+  type Agent,
   type AgentName,
   type Exit,
+  type SkillsPhase,
 } from "./agents.js";
 import {
   hasTelemetry,
@@ -47,6 +50,7 @@ import {
   isFinished,
   readRuns,
   runPool,
+  skillsDirOf,
   taskDirOf,
   tasksToRun,
   writeJson,
@@ -69,6 +73,9 @@ const run = promisify(execFile);
  * run budget, and a $2 task budget. `apiKey` is the real API key, and
  * `upstreamUrl` is the API that the model proxy forwards to. `signal` stops the
  * runs, and `onRun` hears the ID of each run once its folder holds `run.json`.
+ * For an agent that keeps skills, `skillsFrom` names a run whose skills the new
+ * run starts with, and `skillsMode` says whether the new run learns or keeps
+ * them frozen: frozen by default with `skillsFrom`, and learning without.
  */
 export type EvaluateRequest = {
   readonly benchmark: Benchmark;
@@ -79,6 +86,8 @@ export type EvaluateRequest = {
   readonly rows: Rows | undefined;
   readonly jobs: number | undefined;
   readonly resume: string | undefined;
+  readonly skillsFrom: string | undefined;
+  readonly skillsMode: SkillsPhase["mode"] | undefined;
   readonly model: ModelId | undefined;
   readonly effort: Effort | undefined;
   readonly budgetUsd: number | undefined;
@@ -96,10 +105,15 @@ type Dirs = {
   readonly agentsDir: string;
 };
 
-/** One scenario of a run: the tasks that the run covers, and its folder. */
+/**
+ * One scenario of a run: the tasks that the run covers, and its folder.
+ * `feedback` holds the benchmark's feedback on every task of the scenario, by
+ * row, only for a run whose agent is learning skills.
+ */
 type ScenarioPlan = {
   readonly scenario: string;
   readonly selected: readonly Task[];
+  readonly feedback: readonly unknown[] | undefined;
   readonly runDir: string;
   readonly record: RunRecord;
 };
@@ -160,10 +174,13 @@ export const runDefaults: {
  * flag is given for an agent that calls no model, if an agent that calls a
  * model has no API key, if the run to resume is missing or has other settings,
  * if a run of a series has other settings than the series, if `seed` is not
- * the first seed of the series that it resumes, if a row does not exist, if a
- * scenario lacks the data that the agent reads, if Docker does not answer, or
- * if the relay cannot reach the proxy. It also returns false if the summary of
- * a series finds no finished run of a scenario. Otherwise it returns true.
+ * the first seed of the series that it resumes, if a skills option is given
+ * for an agent that keeps no skills, if the run that `skillsFrom` names left
+ * no skills for a scenario, if a row does not exist, if a scenario lacks the
+ * data that the agent reads, if Docker does not answer, if an agent that
+ * learns skills is asked to run more than one task at a time, or if the relay
+ * cannot reach the proxy. It also returns false if the summary of a series
+ * finds no finished run of a scenario. Otherwise it returns true.
  *
  * Once `signal` aborts, it starts no more tasks and removes the run's
  * containers. It waits for the model requests in flight, so the run records
@@ -261,7 +278,7 @@ async function evaluateRun(
   const runId = recorded?.runId ?? member?.runId ?? newRunId(name);
   const series = recorded?.series ?? member?.series;
   const scenarios = resumed === undefined ? request.scenarios : [...resumed.keys()];
-  const { jobs: defaultJobs, ...agent } = agents[name];
+  const { jobs: defaultJobs, ...agent }: Agent = agents[name];
 
   const modelFlags = [request.model, request.effort, request.budgetUsd, request.taskBudgetUsd];
   if (!agent.needsModel && modelFlags.some((flag) => flag !== undefined)) {
@@ -273,6 +290,32 @@ async function evaluateRun(
     console.error(`The ${name} agent calls a model, so evorca evaluate needs ANTHROPIC_API_KEY.`);
     console.error("Put the key in .env at the repository root: ANTHROPIC_API_KEY=<key>");
     return false;
+  }
+  const asksSkills = request.skillsFrom !== undefined || request.skillsMode !== undefined;
+  if (asksSkills && !agent.keepsSkills) {
+    console.error(
+      `--skills-from and --skills-mode apply only to an agent that keeps skills, and ${name} does not.`,
+    );
+    return false;
+  }
+  const askedSkills: SkillsPhase | undefined = asksSkills
+    ? {
+        mode: request.skillsMode ?? "frozen",
+        ...(request.skillsFrom === undefined ? {} : { from: request.skillsFrom }),
+      }
+    : undefined;
+  const skills: SkillsPhase | undefined = agent.keepsSkills
+    ? (sameAs?.skills ?? askedSkills ?? { mode: "learning" })
+    : undefined;
+  if (skills?.from !== undefined && recorded === undefined) {
+    const from = skills.from;
+    const without = scenarios.filter(
+      (scenario) => !existsSync(skillsDirOf(join(runsDir, scenario, from))),
+    );
+    if (without.length > 0) {
+      console.error(`Run ${from} left no skills for ${without.join(", ")}.`);
+      return false;
+    }
   }
   const tasks = new Map<string, readonly Task[]>();
   const missing: string[] = [];
@@ -325,7 +368,7 @@ async function evaluateRun(
   if (sameAs !== undefined) {
     const seed = recorded === undefined ? undefined : request.seed;
     const problems = [
-      ...conflicts(sameAs, { agent: agentRecord, seed, model }),
+      ...conflicts(sameAs, { agent: agentRecord, skills: askedSkills, seed, model }),
       ...scenarios.flatMap((scenario) => {
         const record = earlier?.get(scenario);
         if (record === undefined) return [];
@@ -361,6 +404,12 @@ async function evaluateRun(
   if (model !== null) {
     const budgets = `$${budgetUsd} for the run, $${model.taskBudgetUsd} per task`;
     console.log(`Model ${model.id}, effort ${model.effort}, ${budgets}, via ${model.upstreamUrl}`);
+  }
+  if (skills?.mode === "learning" && jobs > 1) {
+    console.error(
+      `The ${name} agent learns skills from one task to the next, so it runs one task at a time. Leave out --jobs.`,
+    );
+    return false;
   }
   const pace = `${jobs} ${jobs === 1 ? "task" : "tasks"} at a time`;
   const which = series === undefined ? "" : ` ${series.run} of ${series.runs},`;
@@ -401,6 +450,7 @@ async function evaluateRun(
             scenario,
             series,
             agent: agentRecord,
+            ...(skills === undefined ? {} : { skills }),
             seed,
             rows,
             model,
@@ -430,11 +480,22 @@ async function evaluateRun(
                 : totalUsage(kept, [...previous.abandoned, ...abandoned], model),
           };
     await mkdir(runDir, { recursive: true });
+    if (skills?.from !== undefined && previous === undefined) {
+      const from = skillsDirOf(join(runsDir, scenario, skills.from));
+      await cp(from, skillsDirOf(runDir), { recursive: true });
+      // The container's user does not own the copies on the host.
+      const copies = await readdir(skillsDirOf(runDir), { recursive: true, withFileTypes: true });
+      for (const copy of copies) {
+        await chmod(join(copy.parentPath, copy.name), copy.isDirectory() ? 0o777 : 0o666);
+      }
+    }
     await writeJson(join(runDir, "run.json"), record);
     for (const task of pending) {
       await rm(taskDirOf(runDir, task.row), { recursive: true, force: true });
     }
-    plans.push({ scenario, selected, runDir, record });
+    const feedback =
+      skills?.mode === "learning" ? await benchmark.readFeedback(scenario, dataDir) : undefined;
+    plans.push({ scenario, selected, feedback, runDir, record });
   }
 
   request.onRun?.(runId);
@@ -521,7 +582,7 @@ type Grouped = TaskScore & { readonly group: string | undefined };
  * session's signal aborts.
  */
 async function evaluateScenario(
-  { scenario, selected, runDir, record }: ScenarioPlan,
+  { scenario, selected, feedback, runDir, record }: ScenarioPlan,
   session: Session,
 ): Promise<Grouped[] | undefined> {
   const { benchmark, jobs, dataDir, cacheDir, signal, model } = session;
@@ -546,7 +607,8 @@ async function evaluateScenario(
     pending,
     jobs,
     async (task) => {
-      const taskRecord = await runTask(task, record, runDir, session).catch((error: unknown) => {
+      const ran = runTask(task, record, runDir, session, feedback?.[task.row]);
+      const taskRecord = await ran.catch((error: unknown) => {
         if (signal.aborted) return undefined;
         throw error;
       });
@@ -609,9 +671,10 @@ async function evaluateScenario(
  */
 async function runTask(
   task: Task,
-  { runId, scenario, agent, seed }: RunRecord,
+  { runId, scenario, agent, seed, skills: phase }: RunRecord,
   runDir: string,
   { benchmark, model, signal }: Session,
+  feedback: unknown,
 ): Promise<TaskRecord> {
   const { row, telemetry } = task;
   const label = { [benchmark.labelField]: task.label };
@@ -624,7 +687,24 @@ async function runTask(
   const candidates = agent.seesCandidates ? { candidates: task.candidates } : {};
   await writeFile(join(taskDir, "task.json"), json({ ...task.brief, ...candidates }));
   const name = `evorca-${runId}-${scenario}-${row}`;
-  const container = { runId, name, image: agent.imageId, agent, taskDir, telemetry, seed };
+  const feedbackDir =
+    phase?.mode === "learning" && feedback !== undefined ? join(taskDir, "feedback") : undefined;
+  const skills =
+    phase === undefined
+      ? undefined
+      : { dir: skillsDirOf(runDir), frozen: phase.mode === "frozen", feedbackDir };
+  const container = {
+    runId,
+    name,
+    image: agent.imageId,
+    agent,
+    taskDir,
+    telemetry,
+    skills,
+    seed,
+  };
+  const stopFeedback =
+    feedbackDir === undefined ? () => {} : showAfterAnswer(taskDir, feedbackDir, feedback);
   const logPath = join(taskDir, "log.txt");
   const started = performance.now();
   let exit: Exit | undefined;
@@ -662,6 +742,7 @@ async function runTask(
     }
     cutByRun = usage.budgetExhausted && usage.costUsd < settings.taskBudgetUsd;
   }
+  stopFeedback();
   const seconds = Math.round(performance.now() - started) / 1000;
   if (signal.aborted || exit === undefined) {
     return { row, ...label, outcome: "stopped", exitCode: null, seconds, usage };
@@ -674,6 +755,23 @@ async function runTask(
     : outcomeOf(exit, prediction, benchmark.isPrediction);
   const exitCode = exit.kind === "exited" ? exit.code : null;
   return { row, ...label, outcome, exitCode, seconds, usage };
+}
+
+/**
+ * Writes `feedback` to `feedback.json` in `feedbackDir` once the task's
+ * `out/prediction.json` exists, and returns a function that stops waiting. The
+ * agent writes its prediction when the model submits, before it reflects, so
+ * the feedback reaches the model only after its answer.
+ */
+function showAfterAnswer(taskDir: string, feedbackDir: string, feedback: unknown): () => void {
+  const prediction = join(taskDir, "out", "prediction.json");
+  const timer = setInterval(() => {
+    if (!existsSync(prediction)) return;
+    clearInterval(timer);
+    void writeJson(join(feedbackDir, "feedback.json"), feedback).catch(() => {});
+  }, 250);
+  timer.unref();
+  return () => clearInterval(timer);
 }
 
 /** Removes the run's containers, the relay among them, and then its networks. */

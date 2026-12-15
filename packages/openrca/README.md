@@ -48,6 +48,7 @@ OpenRCA benchmark support for evorca. It reads [OpenRCA](https://github.com/micr
 - `summarize(rows)` returns a `Summary` with the strict and partial `Accuracy` for each `Difficulty` and in total.
 - `reproduceArchive({ scenario, dataDir, cacheDir })` scores the archived RCA-Agent predictions of one scenario in two stages. It returns the number of `tasks` and one `Stage` for each stage, `published` and `roundTripped`. A `Stage` holds one `ScoredRow` per task and one `Mismatch` per score that differs from the archive.
 - `evaluatorVersions(cacheDir)` returns the `--version` output of uv and of the evaluator's Python.
+- `readScoringPoints(scenario, dataDir)` returns the scoring points of the tasks in `<dataDir>/<scenario>/query.csv`, one text per task, in file order. They state the answers, so an agent may see a task's scoring points only once it has answered it.
 - `pinnedInputs` holds the OpenRCA repository and commit, the Drive archives, and the SHA-256 of each answer key, for a report that names what produced its scores.
 
 ## Lay out a scenario's data

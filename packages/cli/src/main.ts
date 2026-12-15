@@ -34,7 +34,7 @@
 import { relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { agents } from "./agents.js";
+import { agents, skillsModes } from "./agents.js";
 import type { Benchmark, FileProgress } from "./benchmarks.js";
 import { evaluate } from "./evaluate.js";
 import { efforts, models } from "./models.js";
@@ -90,6 +90,12 @@ const commands = {
       agent,
       runs: flags.runs === undefined ? undefined : parseCount(flags.runs, "--runs"),
       resume,
+      skillsFrom:
+        flags["skills-from"] === undefined
+          ? undefined
+          : parseRunId(flags["skills-from"], "--skills-from"),
+      skillsMode:
+        flags["skills-mode"] === undefined ? undefined : chooseSkillsMode(flags["skills-mode"]),
       seed: readSeed(),
       rows,
       jobs: flags.jobs === undefined ? undefined : parseCount(flags.jobs, "--jobs"),
@@ -154,7 +160,8 @@ const usage = [
   "       evorca evaluate --benchmark=<benchmark> --agent=<agent> [--scenario=<scenario>...]",
   "                [--runs=<count>] [--rows=[<scenario>:]<row>,...] [--jobs=<count>]",
   "                [--model=<model>] [--effort=<effort>] [--budget-usd=<dollars>]",
-  "                [--task-budget-usd=<dollars>] [--plain]",
+  "                [--task-budget-usd=<dollars>] [--skills-from=<run id>]",
+  "                [--skills-mode=<learning|frozen>] [--plain]",
   "       evorca evaluate --benchmark=<benchmark> --resume=<run id> [--scenario=<scenario>...]",
   "                [--jobs=<count>] [--budget-usd=<dollars>] [--plain]",
   "       evorca report --benchmark=<benchmark> [--scenario=<scenario>...] <run id>...",
@@ -176,6 +183,8 @@ if (positionals.length === 0 && Object.keys(values).length === 0) {
         ...request,
         jobs: undefined,
         resume: undefined,
+        skillsFrom: undefined,
+        skillsMode: undefined,
         apiKey,
         upstreamUrl,
       }),
@@ -228,6 +237,8 @@ type Flags = {
   readonly rows?: readonly string[] | undefined;
   readonly jobs?: string | undefined;
   readonly resume?: string | undefined;
+  readonly "skills-from"?: string | undefined;
+  readonly "skills-mode"?: string | undefined;
   readonly model?: string | undefined;
   readonly effort?: string | undefined;
   readonly "budget-usd"?: string | undefined;
@@ -248,6 +259,8 @@ function parseCommandLine() {
         rows: { type: "string", multiple: true },
         jobs: { type: "string" },
         resume: { type: "string" },
+        "skills-from": { type: "string" },
+        "skills-mode": { type: "string" },
         model: { type: "string" },
         effort: { type: "string" },
         "budget-usd": { type: "string" },
@@ -298,6 +311,14 @@ function readUpstreamUrl(): string {
     fail(`EVORCA_UPSTREAM_URL must be ${allowed}, not ${JSON.stringify(url)}.`);
   }
   return url;
+}
+
+function chooseSkillsMode(text: string) {
+  const mode = skillsModes.find((candidate) => candidate === text);
+  if (mode === undefined) {
+    fail(`--skills-mode takes ${skillsModes.join(" or ")}, not ${JSON.stringify(text)}.`);
+  }
+  return mode;
 }
 
 function parseRunId(text: string, taker: string): string {
