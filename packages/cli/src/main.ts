@@ -36,6 +36,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { agents, skillsModes } from "./agents.js";
 import type { Benchmark, FileProgress } from "./benchmarks.js";
+import { driftRuns } from "./drift.js";
 import { evaluate } from "./evaluate.js";
 import { efforts, models } from "./models.js";
 import { openrca } from "./openrca.js";
@@ -134,6 +135,11 @@ const commands = {
   async report({ benchmark, scenarios, runIds, runsDir }: Invocation) {
     if (!(await reportRuns({ benchmark, scenarios, runIds, runsDir }))) process.exitCode = 1;
   },
+  async drift({ benchmark, scenarios, runIds, flags, runsDir }: Invocation) {
+    const baselineIds = (flags.baseline ?? []).map((id) => parseRunId(id, "--baseline"));
+    const ok = await driftRuns({ benchmark, scenarios, baselineIds, runIds, runsDir });
+    if (!ok) process.exitCode = 1;
+  },
   async watch({ benchmark, scenarios, runIds: [runId], dataDir, runsDir }: Invocation) {
     const missing =
       runId === undefined ? undefined : await missingRun({ runsDir, scenarios }, runId);
@@ -152,6 +158,7 @@ const runIdCounts: Readonly<Record<keyof typeof commands, readonly [min: number,
   evaluate: [0, 0],
   report: [1, Infinity],
   watch: [0, 1],
+  drift: [0, Infinity],
 };
 
 const usage = [
@@ -167,6 +174,8 @@ const usage = [
   "                [--jobs=<count>] [--budget-usd=<dollars>] [--plain]",
   "       evorca report --benchmark=<benchmark> [--scenario=<scenario>...] <run id>...",
   "       evorca watch --benchmark=<benchmark> [--scenario=<scenario>...] [<run id>]",
+  "       evorca drift --benchmark=<benchmark> [--scenario=<scenario>...]",
+  "                [--baseline=<run id>...] [<run id>...]",
 ].join("\n");
 
 const { positionals, values } = parseCommandLine();
@@ -232,6 +241,7 @@ async function printProgress(progress: AsyncIterable<FileProgress>) {
 }
 
 type Flags = {
+  readonly baseline?: readonly string[] | undefined;
   readonly archive?: readonly string[] | undefined;
   readonly agent?: string | undefined;
   readonly runs?: string | undefined;
@@ -253,6 +263,7 @@ function parseCommandLine() {
       allowPositionals: true,
       options: {
         benchmark: { type: "string" },
+        baseline: { type: "string", multiple: true },
         scenario: { type: "string", multiple: true },
         agent: { type: "string" },
         archive: { type: "string", multiple: true },
