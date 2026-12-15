@@ -39,6 +39,7 @@ import type { Benchmark, FileProgress } from "./benchmarks.js";
 import { evaluate } from "./evaluate.js";
 import { efforts, models } from "./models.js";
 import { openrca } from "./openrca.js";
+import { rcaeval } from "./rcaeval.js";
 import { reportRuns } from "./report.js";
 import { isRunId, parseRows } from "./runs.js";
 import { stopOnSignals } from "./stop.js";
@@ -47,7 +48,7 @@ import { missingRun } from "./watch-folder.js";
 const apiKey = process.env.ANTHROPIC_API_KEY;
 delete process.env.ANTHROPIC_API_KEY;
 
-const benchmarks = { openrca } satisfies Record<string, Benchmark>;
+const benchmarks = { openrca, rcaeval } satisfies Record<string, Benchmark>;
 
 type Invocation = {
   readonly benchmark: Benchmark;
