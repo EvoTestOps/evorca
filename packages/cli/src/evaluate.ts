@@ -1,37 +1,15 @@
 /**
- * What `evorca reproduce --benchmark=openrca` and `evorca evaluate
- * --benchmark=openrca` do and print. `reproduce` reads the answer keys that the
- * command fetches before it scores. `evaluate` runs an agent on each task in a
- * Docker container, scores the answers, and keeps each run on disk.
+ * What `evorca evaluate` does and prints for any benchmark. It runs an agent on
+ * each task in a Docker container, scores the answers with the benchmark, and
+ * keeps each run on disk.
  *
  * @module
  */
 import { execFile } from "node:child_process";
 import { randomInt } from "node:crypto";
-import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { promisify } from "node:util";
-import type { Diagnosis } from "@evorca/core";
-import {
-  openRcaCandidates,
-  parsePrediction,
-  readTasks,
-  writePredictions,
-  type OpenRcaScenario,
-  type OpenRcaTask,
-} from "@evorca/openrca";
-import {
-  evaluatorVersions,
-  pinnedInputs,
-  reproduceArchive,
-  scoreWithOfficialEvaluator,
-  summarize,
-  type Mismatch,
-  type ScoredRow,
-  type Stage,
-  type Summary,
-} from "@evorca/openrca/scoring";
 import {
   agents,
   dockerMemoryMiB,
@@ -43,6 +21,14 @@ import {
   type AgentName,
   type Exit,
 } from "./agents.js";
+import {
+  hasTelemetry,
+  printSummary,
+  summarize,
+  type Benchmark,
+  type Task,
+  type TaskScore,
+} from "./benchmarks.js";
 import {
   addUsage,
   models,
@@ -57,7 +43,6 @@ import { startModelProxy, type ModelProxy } from "./proxy.js";
 import { proxyUrl, removeRunNetworks, startRelay, type Relay } from "./relay.js";
 import { reportRuns } from "./report.js";
 import {
-  allScenarios,
   conflicts,
   isFinished,
   readRuns,
@@ -77,67 +62,17 @@ import {
 const run = promisify(execFile);
 
 /**
- * Reproduces the archive scores of `scenarios`, prints the report, and returns
- * whether every score matches.
- *
- * @throws Error if `evaluatorVersions` or `reproduceArchive` fails.
- */
-export async function reproduceOpenRca({
-  scenarios,
-  dataDir,
-  cacheDir,
-}: {
-  readonly scenarios: readonly OpenRcaScenario[];
-  readonly dataDir: string;
-  readonly cacheDir: string;
-}): Promise<boolean> {
-  const { uv, python } = await evaluatorVersions(cacheDir);
-  const results = await Array.fromAsync(scenarios, async (scenario) => ({
-    scenario,
-    ...(await reproduceArchive({ scenario, dataDir, cacheDir })),
-  }));
-  const mismatches = results.flatMap((result) => [
-    ...result.published.mismatches,
-    ...result.roundTripped.mismatches,
-  ]);
-
-  console.log(`OpenRCA ${pinnedInputs.repository} at ${pinnedInputs.commit}`);
-  for (const [name, archive] of Object.entries(pinnedInputs.driveArchives)) {
-    console.log(`Drive ${name} archive ${archive.driveId}, ${archive.bytes} bytes`);
-  }
-  for (const [file, sha256] of Object.entries(pinnedInputs.answerKeySha256)) {
-    console.log(`sha256 ${sha256}  ${file}`);
-  }
-  console.log(`node ${process.version}, ${uv}, ${python}`);
-  for (const { scenario, tasks, published, roundTripped } of results) {
-    const stages = `stage 1 ${matched(published, tasks)}, stage 2 ${matched(roundTripped, tasks)}`;
-    console.log(`\n${scenario}: ${tasks} rows, ${stages}`);
-    printSummary(summarize(roundTripped.scores));
-    for (const mismatch of [...published.mismatches, ...roundTripped.mismatches]) {
-      printMismatch(mismatch);
-    }
-  }
-  console.log("\nAll scenarios:");
-  printSummary(summarize(results.flatMap((result) => result.roundTripped.scores)));
-  console.log(
-    mismatches.length === 0
-      ? "\nAll scores match the archive."
-      : `\n${mismatches.length} mismatches.`,
-  );
-  return mismatches.length === 0;
-}
-
-/**
- * What `evorca evaluate` asks for. `resume` names a run to continue. A setting
- * that is undefined comes from that run, or else from its default: one run, the
- * agent's `jobs`, every row, a random seed, `claude-sonnet-5` at the model's
- * default effort, a $50 run budget, and a $2 task budget. `apiKey` is the real
- * API key, and `upstreamUrl` is the API that the model proxy forwards to.
- * `signal` stops the runs, and `onRun` hears the ID of each run once its
- * folder holds `run.json`.
+ * What `evorca evaluate` asks for: an agent on scenarios of `benchmark`, or
+ * the run that `resume` names, to continue. A setting that is undefined comes
+ * from that run, or else from its default: one run, the agent's `jobs`, every
+ * row, a random seed, `claude-sonnet-5` at the model's default effort, a $50
+ * run budget, and a $2 task budget. `apiKey` is the real API key, and
+ * `upstreamUrl` is the API that the model proxy forwards to. `signal` stops the
+ * runs, and `onRun` hears the ID of each run once its folder holds `run.json`.
  */
 export type EvaluateRequest = {
-  readonly scenarios: readonly OpenRcaScenario[];
+  readonly benchmark: Benchmark;
+  readonly scenarios: readonly string[];
   readonly agent: AgentName | undefined;
   readonly runs: number | undefined;
   readonly seed: number | undefined;
@@ -161,21 +96,21 @@ type Dirs = {
   readonly agentsDir: string;
 };
 
-/** One scenario of a run: its tasks, the rows that the run covers, and its folder. */
+/** One scenario of a run: the tasks that the run covers, and its folder. */
 type ScenarioPlan = {
-  readonly scenario: OpenRcaScenario;
-  readonly tasks: readonly OpenRcaTask[];
-  readonly selected: readonly OpenRcaTask[];
+  readonly scenario: string;
+  readonly selected: readonly Task[];
   readonly runDir: string;
   readonly record: RunRecord;
 };
 
 /**
- * What the tasks of one session of a run share: how many run at once, where
- * the data and the evaluator live, the signal that stops the session, and the
- * model proxy and relay if the agent calls a model.
+ * What the tasks of one session of a run share: their benchmark, how many run
+ * at once, where the data and the scorer live, the signal that stops the
+ * session, and the model proxy and relay if the agent calls a model.
  */
 type Session = {
+  readonly benchmark: Benchmark;
   readonly jobs: number;
   readonly dataDir: string;
   readonly cacheDir: string;
@@ -203,8 +138,8 @@ export const runDefaults: {
 /**
  * Runs an agent on the tasks of `scenarios`, `jobs` tasks at a time, each in
  * its own container, or continues the run that `resume` names. It scores the
- * answers with the official evaluator and prints a line per task and the
- * accuracy per scenario. Each scenario's run lands in
+ * answers with the benchmark and prints a line per task and the accuracy per
+ * scenario. Each scenario's run lands in
  * `<runsDir>/<scenario>/<run id>/`, and its `run.json` is rewritten after every
  * task. A resumed run runs only the tasks that have no outcome or the outcome
  * `budget-exhausted` or `stopped`.
@@ -237,10 +172,10 @@ export const runDefaults: {
  * returns false. The run can resume. If `signal` aborts before a run writes
  * its folder, the run does not start, and it returns false.
  *
- * @throws Error if git, an image build, a container start, or the evaluator fails.
+ * @throws Error if git, an image build, a container start, or the scorer fails.
  */
-export async function evaluateOpenRca(request: EvaluateRequest & Dirs): Promise<boolean> {
-  const { runsDir } = request;
+export async function evaluate(request: EvaluateRequest & Dirs): Promise<boolean> {
+  const { benchmark, runsDir } = request;
   const resumed =
     request.resume === undefined
       ? undefined
@@ -252,7 +187,7 @@ export async function evaluateOpenRca(request: EvaluateRequest & Dirs): Promise<
   }
 
   const name = recorded?.agent.name ?? request.agent;
-  if (name === undefined) throw new Error("evaluateOpenRca needs an agent or a run to resume.");
+  if (name === undefined) throw new Error("evaluate needs an agent or a run to resume.");
   const id = place?.id ?? newRunId(name);
   const runs = place?.runs ?? request.runs ?? 1;
   const firstSeed =
@@ -267,7 +202,7 @@ export async function evaluateOpenRca(request: EvaluateRequest & Dirs): Promise<
   const runIds = Array.from({ length: runs }, (_, index) => `${id}-${index + 1}`);
   const lastSeed = firstSeed + runs - 1;
   console.log(`${runs} runs, ${runIds[0]} to ${runIds.at(-1)}, seeds ${firstSeed} to ${lastSeed}.`);
-  const finish = `pnpm evorca evaluate --benchmark=openrca --resume=${runIds[0]}`;
+  const finish = `pnpm evorca evaluate --benchmark=${benchmark.name} --resume=${runIds[0]}`;
   console.log(`If they stop, finish them with: ${finish}`);
 
   let sameAs = recorded === undefined ? undefined : resumed;
@@ -284,9 +219,9 @@ export async function evaluateOpenRca(request: EvaluateRequest & Dirs): Promise<
     }
     sameAs ??= await readRuns(runsDir, runId, scenarios);
   }
-  if (!(await reportRuns({ runsDir, scenarios, runIds }))) return false;
+  if (!(await reportRuns({ benchmark, runsDir, scenarios, runIds }))) return false;
   const flags = scenarios.map((scenario) => `--scenario=${scenario}`).join(" ");
-  const report = `pnpm evorca report --benchmark=openrca ${flags} ${runIds.join(" ")}`;
+  const report = `pnpm evorca report --benchmark=${benchmark.name} ${flags} ${runIds.join(" ")}`;
   console.log(`\nPrint this summary again with: ${report}`);
   return true;
 }
@@ -294,18 +229,18 @@ export async function evaluateOpenRca(request: EvaluateRequest & Dirs): Promise<
 type Member = {
   readonly runId: string;
   readonly series: Series;
-  readonly sameAs: ReadonlyMap<OpenRcaScenario, RunRecord> | undefined;
+  readonly sameAs: ReadonlyMap<string, RunRecord> | undefined;
 };
 
 async function evaluateRun(
   request: EvaluateRequest & Dirs,
   member: Member | undefined,
 ): Promise<boolean> {
-  const { dataDir, cacheDir, runsDir, agentsDir } = request;
+  const { benchmark, dataDir, cacheDir, runsDir, agentsDir } = request;
   const runRecords =
     request.resume === undefined
       ? undefined
-      : await readRuns(runsDir, request.resume, allScenarios);
+      : await readRuns(runsDir, request.resume, benchmark.scenarios);
   if (runRecords?.size === 0) {
     console.error(`No run ${request.resume} in ${relative(process.cwd(), runsDir)}.`);
     return false;
@@ -322,7 +257,7 @@ async function evaluateRun(
   const earlier = resumed ?? member?.sameAs;
   const sameAs = earlier?.values().next().value;
   const name = sameAs?.agent.name ?? request.agent;
-  if (name === undefined) throw new Error("evaluateOpenRca needs an agent or a run to resume.");
+  if (name === undefined) throw new Error("evaluate needs an agent or a run to resume.");
   const runId = recorded?.runId ?? member?.runId ?? newRunId(name);
   const series = recorded?.series ?? member?.series;
   const scenarios = resumed === undefined ? request.scenarios : [...resumed.keys()];
@@ -339,22 +274,21 @@ async function evaluateRun(
     console.error("Put the key in .env at the repository root: ANTHROPIC_API_KEY=<key>");
     return false;
   }
-  const needs = (scenario: OpenRcaScenario) => [
-    join(dataDir, scenario, "query.csv"),
-    ...(agent.needsTelemetry ? [join(dataDir, scenario, "telemetry")] : []),
-  ];
-  const missing = scenarios.filter(
-    (scenario) => !needs(scenario).every((path) => existsSync(path)),
-  );
+  const tasks = new Map<string, readonly Task[]>();
+  const missing: string[] = [];
+  for (const scenario of scenarios) {
+    const found = await benchmark.readTasks(scenario, dataDir);
+    if (found === undefined || (agent.needsTelemetry && !hasTelemetry(found))) {
+      missing.push(scenario);
+    } else tasks.set(scenario, found);
+  }
   if (missing.length > 0) {
     const flags = missing.map((scenario) => `--scenario=${scenario}`).join(" ");
     console.error(`Missing the data of ${missing.join(", ")}. Fetch it with:`);
-    console.error(`  pnpm evorca fetch --benchmark=openrca ${flags}`);
+    console.error(`  pnpm evorca fetch --benchmark=${benchmark.name} ${flags}`);
     return false;
   }
-  const tasks = new Map<OpenRcaScenario, OpenRcaTask[]>();
-  for (const scenario of scenarios) tasks.set(scenario, await readTasks(scenario, dataDir));
-  const rowsOf = (scenario: OpenRcaScenario) =>
+  const rowsOf = (scenario: string) =>
     request.rows?.get(scenario) ?? earlier?.get(scenario)?.rows ?? null;
   for (const [scenario, scenarioTasks] of tasks) {
     const unknown = rowsOf(scenario)?.filter((row) => row >= scenarioTasks.length) ?? [];
@@ -463,7 +397,7 @@ async function evaluateRun(
       previous === undefined
         ? {
             runId,
-            benchmark: "openrca",
+            benchmark: benchmark.name,
             scenario,
             series,
             agent: agentRecord,
@@ -473,7 +407,7 @@ async function evaluateRun(
             budgetUsd,
             jobs,
             git,
-            pinnedInputs,
+            pinnedInputs: benchmark.pinnedInputs,
             versions,
             startedAt,
             resumes: [],
@@ -500,7 +434,7 @@ async function evaluateRun(
     for (const task of pending) {
       await rm(taskDirOf(runDir, task.row), { recursive: true, force: true });
     }
-    plans.push({ scenario, tasks: scenarioTasks, selected, runDir, record });
+    plans.push({ scenario, selected, runDir, record });
   }
 
   request.onRun?.(runId);
@@ -545,8 +479,8 @@ async function evaluateRun(
         return false;
       }
     }
-    const session: Session = { jobs, dataDir, cacheDir, signal, model: modelSession };
-    const scores: ScoredRow[] = [];
+    const session: Session = { benchmark, jobs, dataDir, cacheDir, signal, model: modelSession };
+    const scores: Grouped[] = [];
     for (const plan of plans) {
       const scenarioScores = await evaluateScenario(plan, session);
       if (scenarioScores === undefined) return false;
@@ -554,7 +488,7 @@ async function evaluateRun(
     }
     if (plans.length > 1) {
       console.log("\nAll scenarios:");
-      printSummary(summarize(scores));
+      printSummary(summarize(benchmark, scores));
     }
     if (modelSession !== undefined) {
       const { costUsd, requests } = modelSession.proxy.usage();
@@ -571,23 +505,26 @@ async function evaluateRun(
       console.error(`Could not remove the containers and networks of run ${runId}: ${reason}`);
     });
     if (signal.aborted) {
-      const resume = `pnpm evorca evaluate --benchmark=openrca --resume=${runId}`;
+      const resume = `pnpm evorca evaluate --benchmark=${benchmark.name} --resume=${runId}`;
       const what = series === undefined ? "Resume" : `Finish the ${series.runs} runs`;
       console.error(`Stopped. ${what} with: ${resume}`);
     }
   }
 }
 
+type Grouped = TaskScore & { readonly group: string | undefined };
+
 /**
  * Runs the tasks of one scenario that `tasksToRun` picks, rewrites `run.json`
  * after each, then scores the run and sets `endedAt`. It returns the scores of
- * the run's rows, or undefined if the session's signal aborts.
+ * the run's rows, each with the group of its task, or undefined if the
+ * session's signal aborts.
  */
 async function evaluateScenario(
-  { scenario, tasks, selected, runDir, record }: ScenarioPlan,
+  { scenario, selected, runDir, record }: ScenarioPlan,
   session: Session,
-): Promise<ScoredRow[] | undefined> {
-  const { jobs, dataDir, cacheDir, signal, model } = session;
+): Promise<Grouped[] | undefined> {
+  const { benchmark, jobs, dataDir, cacheDir, signal, model } = session;
   const pending = tasksToRun(selected, record.tasks);
   const records = new Map(record.tasks.map((task) => [task.row, task]));
   const done = records.size > 0 ? `, ${records.size} done` : "";
@@ -616,8 +553,8 @@ async function evaluateScenario(
       if (taskRecord === undefined) return;
       records.set(task.row, taskRecord);
       if (!signal.aborted) {
-        const { taskIndex, outcome, seconds, usage } = taskRecord;
-        const progress = `${records.size}/${selected.length} ${taskIndex}`;
+        const { outcome, seconds, usage } = taskRecord;
+        const progress = `${records.size}/${selected.length} ${task.label}`;
         const cost =
           model === undefined || usage === null
             ? ""
@@ -630,20 +567,22 @@ async function evaluateScenario(
   );
   if (signal.aborted) return undefined;
 
-  const diagnoses = new Map<number, Diagnosis>();
+  const predictions = new Map<number, string>();
   for (const { row, outcome } of records.values()) {
     if (outcome !== "answered") continue;
     const text = await readFile(join(taskDirOf(runDir, row), "out", "prediction.json"), "utf8");
-    diagnoses.set(row, parsePrediction(text) ?? []);
+    predictions.set(row, text);
   }
-  const predictionsPath = join(runDir, "predictions.csv");
-  await writeFile(predictionsPath, writePredictions(tasks, diagnoses));
-  const rows = new Set(selected.map((task) => task.row));
-  const scores = (
-    await scoreWithOfficialEvaluator({ predictionsPath, scenario, dataDir, cacheDir })
-  ).filter((score) => rows.has(score.row));
-  const summary = summarize(scores);
-  await writeFile(join(runDir, "scores.json"), json({ summary, scores }));
+  const rows = selected.map((task) => task.row);
+  const request = { scenario, rows, predictions, runDir, dataDir, cacheDir };
+  const groups = new Map(selected.map((task) => [task.row, task.group]));
+  const scores = (await benchmark.score(request)).map((score) => ({
+    ...score,
+    group: groups.get(score.row),
+  }));
+  const summary = summarize(benchmark, scores);
+  const entries = scores.map((score) => score.entry);
+  await writeFile(join(runDir, "scores.json"), json({ summary, scores: entries }));
   await save(new Date().toISOString());
 
   const outcomes = Map.groupBy(records.values(), (task) => task.outcome);
@@ -669,22 +608,22 @@ async function evaluateScenario(
  *   if the relay stopped while the task ran.
  */
 async function runTask(
-  task: OpenRcaTask,
+  task: Task,
   { runId, scenario, agent, seed }: RunRecord,
   runDir: string,
-  { dataDir, model, signal }: Session,
+  { benchmark, model, signal }: Session,
 ): Promise<TaskRecord> {
-  const { row, taskIndex } = task;
+  const { row, telemetry } = task;
+  const label = { [benchmark.labelField]: task.label };
   if (model !== undefined && model.proxy.usage().costUsd >= model.budgetUsd) {
     const outcome = "budget-exhausted";
-    return { row, taskIndex, outcome, exitCode: null, seconds: 0, usage: noUsage };
+    return { row, ...label, outcome, exitCode: null, seconds: 0, usage: noUsage };
   }
   const taskDir = taskDirOf(runDir, row);
   await mkdir(taskDir, { recursive: true });
-  const candidates = agent.seesCandidates ? { candidates: openRcaCandidates[scenario] } : {};
-  await writeFile(join(taskDir, "task.json"), json({ ...task, ...candidates }));
+  const candidates = agent.seesCandidates ? { candidates: task.candidates } : {};
+  await writeFile(join(taskDir, "task.json"), json({ ...task.brief, ...candidates }));
   const name = `evorca-${runId}-${scenario}-${row}`;
-  const telemetry = join(dataDir, scenario, "telemetry");
   const container = { runId, name, image: agent.imageId, agent, taskDir, telemetry, seed };
   const logPath = join(taskDir, "log.txt");
   const started = performance.now();
@@ -725,15 +664,16 @@ async function runTask(
   }
   const seconds = Math.round(performance.now() - started) / 1000;
   if (signal.aborted || exit === undefined) {
-    return { row, taskIndex, outcome: "stopped", exitCode: null, seconds, usage };
+    return { row, ...label, outcome: "stopped", exitCode: null, seconds, usage };
   }
   const prediction = await readFile(join(taskDir, "out", "prediction.json"), "utf8").catch(
     () => undefined,
   );
-  const isPrediction = (text: string) => parsePrediction(text) !== undefined;
-  const outcome = cutByRun ? "budget-exhausted" : outcomeOf(exit, prediction, isPrediction);
+  const outcome = cutByRun
+    ? "budget-exhausted"
+    : outcomeOf(exit, prediction, benchmark.isPrediction);
   const exitCode = exit.kind === "exited" ? exit.code : null;
-  return { row, taskIndex, outcome, exitCode, seconds, usage };
+  return { row, ...label, outcome, exitCode, seconds, usage };
 }
 
 /** Removes the run's containers, the relay among them, and then its networks. */
@@ -765,26 +705,4 @@ async function gitState(dir: string): Promise<GitState> {
 
 function json(value: unknown): string {
   return `${JSON.stringify(value, null, 2)}\n`;
-}
-
-function matched(stage: Stage, tasks: number): string {
-  return `${stage.scores.length - stage.mismatches.length}/${tasks} match`;
-}
-
-function printSummary(summary: Summary) {
-  for (const [level, { tasks, strict, partial }] of Object.entries(summary)) {
-    const counts = `${level.padEnd(7)} ${String(tasks).padStart(4)} tasks`;
-    console.log(`  ${counts}  strict ${percent(strict)}  partial ${percent(partial)}`);
-  }
-}
-
-function percent(fraction: number): string {
-  return `${(fraction * 100).toFixed(2)}%`.padStart(7);
-}
-
-function printMismatch({ stage, row, taskIndex, score, archived, prediction }: Mismatch) {
-  const scores = `archive ${archived.score}, ours ${score}`;
-  console.log(`  mismatch stage ${stage} row ${row} ${taskIndex}: ${scores}`);
-  console.log(`    archive prediction: ${JSON.stringify(archived.prediction)}`);
-  console.log(`    our prediction:     ${JSON.stringify(prediction)}`);
 }

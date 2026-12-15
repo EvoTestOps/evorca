@@ -5,6 +5,7 @@ import { pinnedInputs, type Summary } from "@evorca/openrca/scoring";
 import { describe, expect, it, vi } from "vitest";
 import { agents } from "./agents.js";
 import { noUsage } from "./models.js";
+import { openrca } from "./openrca.js";
 import { reportRuns } from "./report.js";
 import type { ModelSettings, RunRecord } from "./runs.js";
 
@@ -76,7 +77,12 @@ async function report(
   const log = vi.spyOn(console, "log").mockImplementation((line = "") => void out.push(line));
   const error = vi.spyOn(console, "error").mockImplementation((line = "") => void err.push(line));
   try {
-    const ok = await reportRuns({ runsDir, scenarios: ["telecom", "bank"], runIds });
+    const ok = await reportRuns({
+      benchmark: openrca,
+      runsDir,
+      scenarios: ["telecom", "bank"],
+      runIds,
+    });
     return { ok, out: out.join("\n"), err: err.join("\n") };
   } finally {
     log.mockRestore();

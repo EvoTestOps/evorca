@@ -24,6 +24,7 @@ import { relative } from "node:path";
 import { createCliRenderer, type KeyEvent, type ScrollBoxRenderable } from "@opentui/core";
 import { createRoot, useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/react";
 import { memo, useEffect, useRef, useState, type ReactNode } from "react";
+import { metricsOf } from "./benchmarks.js";
 import { Footer, gutter, Hints, Mark, palette } from "./parts.js";
 import { readRunFolders, type Frame, type RunFolders } from "./watch-folder.js";
 import {
@@ -332,10 +333,7 @@ function Header({
     ...(left === undefined ? [] : [[`about ${duration(left)}`, "left, estimated"] as const]),
     ...(scores === undefined
       ? []
-      : [
-          [percent(scores.summary.total.strict), "strict"] as const,
-          [percent(scores.summary.total.partial), "partial"] as const,
-        ]),
+      : metricsOf(scores.summary.total).map(([metric, mean]): Fact => [percent(mean), metric])),
   ];
   return (
     <box flexDirection="column" flexShrink={0}>
@@ -419,7 +417,7 @@ function TaskLine({
       ? [["no task", "has started"]]
       : [
           [`task ${String(task.row).padStart(3, "0")}`, ""],
-          ...(task.taskIndex === undefined ? [] : [[task.taskIndex, ""] as const]),
+          ...(task.label === undefined ? [] : [[task.label, ""] as const]),
           ...stateFacts(task, feed, now),
         ];
   const mode: Fact[] = [
