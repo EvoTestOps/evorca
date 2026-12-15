@@ -3,9 +3,10 @@
  * `query.csv`, labeled by its task index and grouped by its difficulty. An
  * agent sees the scenario's telemetry, and OpenRCA's official evaluator scores
  * its answers, strictly and with partial credit. An agent that learns skills
- * sees the task's scoring points once it has answered. `evorca reproduce`
- * checks that evorca reproduces the scores in OpenRCA's archive of RCA-Agent
- * predictions.
+ * sees the task's scoring points once it has answered. A task's part of the
+ * split is the one that `splitOf` of `@evorca/openrca` gives, and a method
+ * maximizes the partial score. `evorca reproduce` checks that evorca
+ * reproduces the scores in OpenRCA's archive of RCA-Agent predictions.
  *
  * @module
  */
@@ -18,6 +19,7 @@ import {
   openRcaScenarios,
   parsePrediction,
   readTasks,
+  splitOf,
   writePredictions,
   type OpenRcaScenario,
 } from "@evorca/openrca";
@@ -97,6 +99,10 @@ export const openrca: Benchmark = {
           entry,
         })),
     };
+  },
+  split: {
+    partOf: ({ scenario, instruction }) => splitOf({ scenario: nameOf(scenario), instruction }),
+    metric: "partial",
   },
 };
 
