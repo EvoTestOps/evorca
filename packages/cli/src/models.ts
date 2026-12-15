@@ -92,6 +92,11 @@ export const models = {
     defaultEffort: "high",
     prices: { ...fireworksPrices, usdPerMTok: fireworks(2, 0.2, 10) },
   },
+  "accounts/fireworks/models/qwen3p8-max": {
+    provider: "fireworks",
+    defaultEffort: "high",
+    prices: { ...fireworksPrices, usdPerMTok: fireworks(2, 0.25, 6) },
+  },
   "accounts/fireworks/models/glm-5p3": {
     provider: "fireworks",
     defaultEffort: "high",

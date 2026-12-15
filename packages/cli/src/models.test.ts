@@ -34,6 +34,7 @@ describe("models", () => {
 
   it.each<[string, number, number, number]>([
     ["accounts/fireworks/models/kimi-k3p1-pro", 2, 0.2, 10],
+    ["accounts/fireworks/models/qwen3p8-max", 2, 0.25, 6],
     ["accounts/fireworks/models/glm-5p3", 1.4, 0.26, 4.4],
     ["accounts/fireworks/models/glm-5p3-flash", 0.15, 0.03, 0.5],
     ["accounts/fireworks/models/deepseek-v4p1-flash-1017", 0.3, 0.006, 1.2],
