@@ -34,8 +34,8 @@ export type Resources = {
 };
 
 /**
- * How `evorca evaluate` runs an agent. `seesCandidates` adds the scenario's
- * candidate components and reasons to `/task.json`. `needsTelemetry` mounts the
+ * How `evorca evaluate` runs an agent. `seesCandidates` adds the task's
+ * candidates to `/task.json`. `needsTelemetry` mounts the
  * task's telemetry at `/data`. `needsModel` lets the container call a
  * model through the model proxy. `timeoutSeconds` bounds each task, and
  * `resources` limits its container. `jobs` is how many tasks run at once by

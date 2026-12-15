@@ -16,7 +16,7 @@ RCAEval benchmark support for evorca. It downloads the RE2 cases of [RCAEval](ht
 - RE1, which has metrics only, and RE3, whose faults are in the code.
 - The indicator level. A task lists the candidate services and not the metrics, so an answer names services, and the scores are at the service level only.
 - Parsing the telemetry. The agent reads the Parquet files as the dataset publishes them.
-- A command line. `@evorca/cli` does not use this package yet.
+- A command line. `evorca --benchmark=rcaeval`, in [`@evorca/cli`](../cli/README.md), runs the benchmark through this package.
 - Running an agent.
 - A second implementation of the evaluator. Every score comes from RCAEval's own code.
 

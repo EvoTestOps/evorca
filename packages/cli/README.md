@@ -11,7 +11,7 @@ The `evorca` command. From the repository root, `pnpm evorca` runs it without a 
 - `evorca evaluate`, which runs an agent from `agents/` on a benchmark's scenarios, one Docker container per task and several tasks at a time, scores the answers, and keeps each run in `data/runs/<benchmark>/<scenario>/` at the repository root. A run that stops can resume from its last finished task. `--runs` repeats a run with the same settings. An agent that calls a model reaches the Anthropic API only through a proxy that holds the API key and the budgets.
 - `evorca report`, which prints the mean, the spread, the cost, and the wall time of finished runs from their folders.
 - `evorca watch`, which shows a run full screen while it runs: its progress, each task as a dot, and the commands, output, and reasoning of one task's agent. It reads the run folder and never changes the run.
-- One benchmark, `openrca`, through [`@evorca/openrca`](../openrca/README.md). The commands, the shell, and the view run a benchmark through the `Benchmark` of `src/benchmarks.ts`. `src/openrca.ts` gives that of `openrca`, and the `benchmarks` table in `src/main.ts` names it.
+- Two benchmarks, `openrca` through [`@evorca/openrca`](../openrca/README.md) and `rcaeval` through [`@evorca/rcaeval`](../rcaeval/README.md). The commands, the shell, and the view run a benchmark through the `Benchmark` of `src/benchmarks.ts`. `src/openrca.ts` and `src/rcaeval.ts` give those of `openrca` and `rcaeval`, and the `benchmarks` table in `src/main.ts` names them. The shell's `/benchmark` runs `openrca` only.
 
 ## Non-goals
 
@@ -39,12 +39,12 @@ evorca watch --benchmark=<benchmark> [--scenario=<scenario>...] [<run ID>]
 ```
 
 - Without arguments, `evorca` opens the [interactive shell](#use-the-shell).
-- `--benchmark` is required. The only benchmark is `openrca`.
-- `--scenario` names one scenario and can repeat. Without it, the command uses every scenario of the benchmark. The `openrca` scenarios are `bank`, `telecom`, `market-cloudbed-1`, and `market-cloudbed-2`.
+- `--benchmark` is required. The benchmarks are `openrca` and `rcaeval`.
+- `--scenario` names one scenario and can repeat. Without it, the command uses every scenario of the benchmark. The `openrca` scenarios are `bank`, `telecom`, `market-cloudbed-1`, and `market-cloudbed-2`, and the `rcaeval` scenarios are `re2-ob`, `re2-ss`, and `re2-tt`.
 - `--agent` is required by `evorca evaluate`, unless it resumes a run. The agents are `random`, [`react`](../../agents/react/README.md), [`loglead`](../../agents/loglead/README.md), and [`dspy-react`](../../agents/dspy-react/README.md).
-- `--archive` names a dataset archive on disk and can repeat. `evorca fetch` and `evorca reproduce` read the files of that archive from disk instead of downloading them, and check them in the same way. See [Fetch a scenario](#fetch-a-scenario).
+- `--archive` names a dataset archive on disk and can repeat. `evorca fetch` and `evorca reproduce` read the files of that archive from disk instead of downloading them, and check them in the same way. See [Fetch a scenario](#fetch-a-scenario). `rcaeval` has no archive to read.
 - `--runs` sets how many complete runs `evorca evaluate` makes, one after another, with the same settings. Without it, the command makes one run. See [Repeat a run](#repeat-a-run).
-- `--rows` limits `evorca evaluate` to some rows of each scenario's list of tasks, which for `openrca` is its `query.csv`, counted from 0, such as `--rows=0,7,21` for a pilot. Without it, the command runs every task. It can repeat, and a value that starts with a scenario, such as `--rows=bank:3,4`, gives the rows of that scenario only. So `--rows=0,7 --rows=bank:3,4` runs rows 0 and 7 of each scenario but `bank`, and rows 3 and 4 of `bank`. The values for one scenario add up, so `--rows=bank:3 --rows=bank:4` also runs rows 3 and 4 of `bank`.
+- `--rows` limits `evorca evaluate` to some rows of each scenario's list of tasks, which for `openrca` is its `query.csv` and for `rcaeval` its cases in case id order, counted from 0, such as `--rows=0,7,21` for a pilot. Without it, the command runs every task. It can repeat, and a value that starts with a scenario, such as `--rows=bank:3,4`, gives the rows of that scenario only. So `--rows=0,7 --rows=bank:3,4` runs rows 0 and 7 of each scenario but `bank`, and rows 3 and 4 of `bank`. The values for one scenario add up, so `--rows=bank:3 --rows=bank:4` also runs rows 3 and 4 of `bank`.
 - `--jobs` sets how many tasks `evorca evaluate` runs at once. Without it, the command uses the `jobs` of the run it resumes, or else the agent's `jobs`.
 - `--model` and `--effort` set the model that the agent calls and its effort. The only model is `claude-sonnet-5`, and its default effort is `high`. The efforts are `low`, `medium`, `high`, `xhigh`, and `max`.
 - `--budget-usd` caps what the run spends on the model, in US dollars, and defaults to 50. `--task-budget-usd` caps what each task spends and defaults to 2.
@@ -117,6 +117,14 @@ pnpm evorca fetch --benchmark=openrca --scenario=bank --archive=$HOME/Downloads/
 
 The command needs no network then, and it checks each file as it does for a download. The [`@evorca/openrca` README](../openrca/README.md#download-an-archive-yourself) lists the archives, their sizes, and their links, and explains what to do when the browser also shows the "Quota exceeded" page.
 
+An RCAEval scenario comes from Hugging Face, so you need network access to huggingface.co:
+
+```sh
+pnpm evorca fetch --benchmark=rcaeval --scenario=re2-ob
+```
+
+The command writes each case of `re2-ob` to its own folder, `data/benchmarks/rcaeval/re2-ob/<case>/`, named by the case's id, which says nothing of its answer. The [`@evorca/rcaeval` README](../rcaeval/README.md#fetch-the-data) gives the size of each scenario. RCAEval publishes no predictions to reproduce, so `evorca reproduce --benchmark=rcaeval` exits with code 1.
+
 ## Reproduce the archive scores
 
 OpenRCA publishes the predictions of its RCA-Agent and their scores in `rca/archive/`. `evorca reproduce --benchmark=openrca` scores those predictions with OpenRCA's own evaluator and checks that every score matches. The [`@evorca/openrca` README](../openrca/README.md#reproduce-the-archive-scores) explains the two stages of the check.
@@ -142,7 +150,7 @@ After the lines for the answer keys, `evorca reproduce` prints the pinned inputs
 
 ## Evaluate an agent
 
-`evorca evaluate` runs an agent on every task of a scenario and scores its answers with OpenRCA's own evaluator. The `random` agent draws its answers from the candidates at random, so its accuracy is the chance level that another agent must beat.
+`evorca evaluate` runs an agent on every task of a scenario and scores its answers with the benchmark's own evaluator. The `random` agent draws its answers from the candidates at random, so its accuracy is the chance level that another agent must beat.
 
 You need what [`evorca reproduce`](#reproduce-the-archive-scores) needs, the answer keys in `data/benchmarks/openrca/`, and a running Docker daemon. On macOS, start Docker Desktop. From the repository root, run:
 
@@ -211,6 +219,34 @@ The proxy checks both budgets before it forwards a request. Once the task has sp
 The proxy forwards a task's requests one at a time, so each check counts the cost of every earlier response. The cost of a response is known only after it arrives, so a task can pass its budget by one request, and the run by one request per running task.
 
 Once the run's budget is spent, each task that has not started gets the outcome `budget-exhausted`. So does a running task that the run's budget denies a request. Which running tasks the run's budget cuts short depends on timing, so their answers are not scored. A resume with a larger `--budget-usd` runs them again. A task that spends its own `--task-budget-usd` keeps its answer, because that budget is the same for every task.
+
+### Evaluate an agent on RCAEval
+
+For `rcaeval`, a task is one case of a scenario. Its row is its place among the scenario's 90 cases in case id order, and `run.json` names it by its `case`. The agent reads the case at `/task.json` and the case's telemetry at `/data`, and it answers with a ranking of the candidate services. The `random` agent answers OpenRCA tasks only, so run an agent that calls a model. You need the scenario's cases from [`evorca fetch`](#fetch-a-scenario) and [uv](https://docs.astral.sh/uv/), which creates the evaluator's Python environment in `.cache/rcaeval/` on the first run:
+
+```sh
+pnpm evorca evaluate --benchmark=rcaeval --scenario=re2-ob --agent=dspy-react --rows=re2-ob:0,45 --budget-usd=4.5
+```
+
+RCAEval's own evaluator, `rcaeval-agent evaluate`, scores the cases of the run and counts a case without an answer as a miss. The summary is the evaluator's own AC@1, AC@3, AC@5, and Avg@5 over the run's cases and over the cases of each fault. A case's fault is part of its answer, so a task gets its fault from the evaluator, after the run:
+
+```text
+re2-ob: 2 tasks, run folder data/runs/rcaeval/re2-ob/20261215T071933Z-dspy-react
+re2-ob 1/2 re2-ob-02faf42f answered 295.42 s, $0.5753, run $0.5753
+re2-ob 2/2 re2-ob-7591c524 answered 125.15 s, $0.3508, run $0.9261
+
+re2-ob: 2 answered
+  cpu        0 tasks  AC@1   0.00%  AC@3   0.00%  AC@5   0.00%  Avg@5   0.00%
+  mem        0 tasks  AC@1   0.00%  AC@3   0.00%  AC@5   0.00%  Avg@5   0.00%
+  disk       0 tasks  AC@1   0.00%  AC@3   0.00%  AC@5   0.00%  Avg@5   0.00%
+  socket     1 tasks  AC@1 100.00%  AC@3 100.00%  AC@5 100.00%  Avg@5 100.00%
+  delay      0 tasks  AC@1   0.00%  AC@3   0.00%  AC@5   0.00%  Avg@5   0.00%
+  loss       1 tasks  AC@1 100.00%  AC@3 100.00%  AC@5 100.00%  Avg@5 100.00%
+  total      2 tasks  AC@1 100.00%  AC@3 100.00%  AC@5 100.00%  Avg@5 100.00%
+  model   75 requests, $0.9261
+
+The run has spent $0.9261 of the $4.5 budget on 75 model requests.
+```
 
 ### Resume a run
 
@@ -286,8 +322,8 @@ Each run of a scenario lands in `data/runs/<benchmark>/<scenario>/<run ID>/`. Th
 ```text
 <run ID>/
   run.json         what ran, and the outcome and time of each task
-  predictions.csv  the answers, in the file that the evaluator scores
-  scores.json      the evaluator's score of each task and the accuracy per difficulty
+  predictions.csv  the answers, in the file that the evaluator scores, predictions.jsonl for rcaeval
+  scores.json      the evaluator's score of each task and the accuracy per group
   tasks/<row>/
     task.json      the task as the agent read it
     out/           what the agent wrote, such as prediction.json
@@ -307,11 +343,11 @@ The command writes `run.json` before the first task and again after each task. I
 - `jobs`: how many tasks ran at once.
 - `git`: the `commit` and whether the checkout was `dirty`, with uncommitted changes.
 - `versions`: Node, and the Docker client and daemon.
-- `pinnedInputs`: the OpenRCA commit, the Drive archives, and the SHA-256 of each answer key.
+- `pinnedInputs`: for `openrca`, the OpenRCA commit, the Drive archives, and the SHA-256 of each answer key, and for `rcaeval`, the dataset on Hugging Face and its revision.
 - `startedAt`, in UTC.
 - `resumes`: the `startedAt`, `git`, and `versions` of each later session of the run.
 - `endedAt`, in UTC, or `null` until the run is scored.
-- `tasks`: the `row`, `taskIndex`, `outcome`, `exitCode`, `seconds`, and `usage` of each task, in row order.
+- `tasks`: the `row`, the `taskIndex` for `openrca` or the `case` for `rcaeval`, and the `outcome`, `exitCode`, `seconds`, and `usage` of each task, in row order.
 - `abandoned`: the `row` and `usage` of each task that a stopped session started and a resumed session deleted.
 - `usage`: the usage of the whole run, `abandoned` included.
 
@@ -329,7 +365,7 @@ pnpm evorca watch --benchmark=openrca --scenario=telecom
 
 Without a run ID, the view follows the newest run of the scenario. When a run of a `--runs` series ends, the view moves to the next run as soon as its folder appears. It then shows the live task of that run. With a run ID, it shows only that run, finished or not. For a run ID that no run in those folders has, it prints the newest runs there and exits with code 1. Of a run that covers several scenarios, it shows the scenario with running tasks. It needs a terminal, and it exits with code 1 without one.
 
-The header gives the run of the series, the scenario, the run ID, the model and its effort, the tasks done of the run's tasks, the count of each outcome, what the run has spent against its budget unless its agent calls no model, and the elapsed time, or the time since the last resume. While tasks remain, it estimates the time left from the mean time of a finished task and the number of tasks at a time. It shows the mean of each metric of the benchmark, the strict and partial accuracy for `openrca`, only once the run is scored.
+The header gives the run of the series, the scenario, the run ID, the model and its effort, the tasks done of the run's tasks, the count of each outcome, what the run has spent against its budget unless its agent calls no model, and the elapsed time, or the time since the last resume. While tasks remain, it estimates the time left from the mean time of a finished task and the number of tasks at a time. It shows the mean of each metric of the benchmark, the strict and partial accuracy for `openrca` and AC@1, AC@3, AC@5, and Avg@5 for `rcaeval`, only once the run is scored.
 
 Under the header, each task of the run is a dot. A dark dot waits, a blinking dot runs, a lit dot has an answer, and `×` is any other outcome. A highlight marks the task on screen. The line under the dots gives that task's row, its kind, its outcome or state, its time, and its cost.
 
@@ -357,7 +393,7 @@ At first the feed shows the live task: the running task on the lowest row, or el
 
 On a small terminal the view shows less: the footer goes under 20 rows, and the keys and the dots under 16 rows, and a narrow task line drops its time and cost.
 
-`evorca watch` reads the folder of the run once a second and never writes to it. It reads each growing file from where the last read stopped, and it waits for the end of a line that the agent is still writing. A task is running from when its folder appears until `run.json` records its outcome, so a task of a run that crashed shows as running. To count the tasks of a run that covers every row, it reads the tasks from `query.csv` without their scoring points.
+`evorca watch` reads the folder of the run once a second and never writes to it. It reads each growing file from where the last read stopped, and it waits for the end of a line that the agent is still writing. A task is running from when its folder appears until `run.json` records its outcome, so a task of a run that crashed shows as running. To count the tasks of a run that covers every row, it reads the tasks from the benchmark's data, such as `query.csv` without its scoring points.
 
 ## Run an agent in a container
 
@@ -365,7 +401,7 @@ Each agent has a folder, `agents/<name>/` at the repository root, with a `Docker
 
 | Field            | Meaning                                                                          |
 | ---------------- | -------------------------------------------------------------------------------- |
-| `seesCandidates` | `/task.json` lists the candidate components and reasons of the scenario.         |
+| `seesCandidates` | `/task.json` lists the task's candidates, such as the components and reasons.    |
 | `needsTelemetry` | The container gets the task's telemetry at `/data`.                              |
 | `needsModel`     | The container calls Claude through the [model proxy](#reach-the-model).          |
 | `timeoutSeconds` | `evorca evaluate` kills the container of a task that runs longer than this time. |
@@ -378,9 +414,9 @@ RCA-Agent sees the candidates, so an agent with `seesCandidates` answers under t
 
 The container of a task sees:
 
-- `/task.json`, read-only, with the `scenario`, the `row`, the `taskIndex`, the `instruction`, and, if the agent sees candidates, the `candidates` with their `components` and `reasons`. It never holds the scoring points.
-- `/out`, writable. The agent writes its answer to `/out/prediction.json` as OpenRCA prediction JSON, such as `{"1": {"root cause occurrence datetime": "2020-04-11 00:05:00", "root cause component": "docker_003", "root cause reason": "CPU fault"}}`.
-- `/data`, read-only, only if the agent needs telemetry. It is the folder of the task's telemetry, which for `openrca` is `data/benchmarks/openrca/<scenario>/telemetry/`. The container never sees `query.csv` or `record.csv`, which hold the answers.
+- `/task.json`, read-only, with the `scenario`, the `row`, the `taskIndex`, the `instruction`, and, if the agent sees candidates, the `candidates` with their `components` and `reasons`. It never holds the scoring points. For `rcaeval`, it holds `"benchmark": "rcaeval"`, the `scenario`, the `case`, the `instruction`, and the `candidates` as `{"services": [...]}`, and never the root cause or its fault.
+- `/out`, writable. The agent writes its answer to `/out/prediction.json` as OpenRCA prediction JSON, such as `{"1": {"root cause occurrence datetime": "2020-04-11 00:05:00", "root cause component": "docker_003", "root cause reason": "CPU fault"}}`. For `rcaeval`, the answer is a ranking of services, the most likely root cause first, such as `{"ranking": ["cartservice", "redis"]}`.
+- `/data`, read-only, only if the agent needs telemetry. It is the folder of the task's telemetry, which for `openrca` is `data/benchmarks/openrca/<scenario>/telemetry/`. The container never sees `query.csv` or `record.csv`, which hold the answers. For `rcaeval`, it is the case's folder, `data/benchmarks/rcaeval/<scenario>/<case>/`, whose files name no answer.
 - `/tmp`, a folder in memory of `tmpMiB`. Its files count toward the container's memory.
 - `EVORCA_SEED`, the seed of the run, and `EVORCA_TASK_TIMEOUT_SECONDS`, the agent's `timeoutSeconds`.
 - If the agent needs a model, `ANTHROPIC_BASE_URL`, the URL of the model proxy, and `ANTHROPIC_API_KEY`, a token that the proxy accepts only while the task runs. The token is never the real API key. `EVORCA_MODEL` and `EVORCA_EFFORT` name the run's model and effort, and `EVORCA_TASK_BUDGET_USD` gives the task's budget.
