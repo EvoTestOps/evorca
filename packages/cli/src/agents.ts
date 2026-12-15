@@ -1,11 +1,11 @@
 /**
  * The agents that `evorca evaluate` runs, and the Docker container that runs
- * one OpenRCA task of an agent. The container reads the task at `/task.json`
- * and writes its answer, OpenRCA prediction JSON, to `/out/prediction.json`.
- * It has a read-only root file system and no network, except a network to the
- * model proxy if its agent calls a model. It sees the scenario's telemetry at
- * `/data` only if its agent needs telemetry, and it never sees `query.csv` or
- * `record.csv`, which hold the answers.
+ * one task of an agent. The container reads the task at `/task.json` and
+ * writes its answer, in the prediction JSON of the task's benchmark, to
+ * `/out/prediction.json`. It has a read-only root file system and no network,
+ * except a network to the model proxy if its agent calls a model. It sees the
+ * task's telemetry at `/data` only if its agent needs telemetry, and it never
+ * sees the files that hold the answers.
  *
  * @module
  */
@@ -14,8 +14,6 @@ import { createHash } from "node:crypto";
 import { chmod, mkdir, open, readdir, readFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { promisify } from "node:util";
-import type { Diagnosis } from "@evorca/core";
-import { parsePrediction, type OpenRcaScenario } from "@evorca/openrca";
 
 const run = promisify(execFile);
 const containerUser = "65534:65534";
@@ -38,7 +36,7 @@ export type Resources = {
 /**
  * How `evorca evaluate` runs an agent. `seesCandidates` adds the scenario's
  * candidate components and reasons to `/task.json`. `needsTelemetry` mounts the
- * scenario's telemetry at `/data`. `needsModel` lets the container call a
+ * task's telemetry at `/data`. `needsModel` lets the container call a
  * model through the model proxy. `timeoutSeconds` bounds each task, and
  * `resources` limits its container. `jobs` is how many tasks run at once by
  * default.
@@ -158,8 +156,9 @@ export type ModelAccess = {
 
 /**
  * One task's container. `runId` labels it, `image` is an image ID, and
- * `taskDir` holds the task's `task.json`. `model` is undefined unless the agent
- * calls a model. `runContainer` creates the task's `out/` folder in `taskDir`.
+ * `taskDir` holds the task's `task.json`. `telemetry` is the folder of the
+ * task's telemetry. `model` is undefined unless the agent calls a model.
+ * `runContainer` creates the task's `out/` folder in `taskDir`.
  */
 export type TaskContainer = {
   readonly runId: string;
@@ -167,8 +166,7 @@ export type TaskContainer = {
   readonly image: string;
   readonly agent: Pick<Agent, "needsTelemetry" | "timeoutSeconds" | "resources">;
   readonly taskDir: string;
-  readonly dataDir: string;
-  readonly scenario: OpenRcaScenario;
+  readonly telemetry: string;
   readonly seed: number;
   readonly model: ModelAccess | undefined;
 };
@@ -178,7 +176,7 @@ export type TaskContainer = {
  * unprivileged user with no capabilities, a read-only root file system, and the
  * agent's limits on memory, `/tmp`, CPU, and processes. It gets `task.json` at
  * `/task.json`, read-only, and `out/` at `/out`, writable. If the agent needs
- * telemetry, it gets `<dataDir>/<scenario>/telemetry/` at `/data`, read-only.
+ * telemetry, it gets the `telemetry` folder at `/data`, read-only.
  * The seed is in `EVORCA_SEED`, the agent's timeout in
  * `EVORCA_TASK_TIMEOUT_SECONDS`, and the `evorca.run` label holds the run ID.
  *
@@ -188,7 +186,7 @@ export type TaskContainer = {
  * `EVORCA_MODEL`, `EVORCA_EFFORT`, and `EVORCA_TASK_BUDGET_USD`.
  */
 export function dockerRunArgs(container: TaskContainer): string[] {
-  const { runId, name, image, agent, taskDir, dataDir, scenario, seed, model } = container;
+  const { runId, name, image, agent, taskDir, telemetry, seed, model } = container;
   const { memoryMiB, tmpMiB, cpus, pids } = agent.resources;
   const env = [
     `EVORCA_SEED=${seed}`,
@@ -203,8 +201,8 @@ export function dockerRunArgs(container: TaskContainer): string[] {
           `EVORCA_TASK_BUDGET_USD=${model.taskBudgetUsd}`,
         ]),
   ];
-  const telemetry = agent.needsTelemetry
-    ? ["--mount", `type=bind,src=${join(dataDir, scenario, "telemetry")},dst=/data,readonly`]
+  const data = agent.needsTelemetry
+    ? ["--mount", `type=bind,src=${telemetry},dst=/data,readonly`]
     : [];
   return [
     "run",
@@ -235,7 +233,7 @@ export function dockerRunArgs(container: TaskContainer): string[] {
     `type=bind,src=${join(taskDir, "task.json")},dst=/task.json,readonly`,
     "--mount",
     `type=bind,src=${join(taskDir, "out")},dst=/out`,
-    ...telemetry,
+    ...data,
     ...env.flatMap((variable) => ["--env", variable]),
     image,
   ];
@@ -305,17 +303,17 @@ export async function removeRunContainers(runId: string): Promise<void> {
 }
 
 /**
- * Returns a task's outcome and the diagnosis to score, from how its container
- * ended and the text of `/out/prediction.json`, undefined if the file is missing.
+ * Returns a task's outcome from how its container ended and the text of
+ * `/out/prediction.json`, undefined if the file is missing. `isPrediction`
+ * says whether a text is a prediction of the task's benchmark.
  */
 export function outcomeOf(
   exit: Exit,
   prediction: string | undefined,
-): { readonly outcome: Outcome; readonly diagnosis: Diagnosis } {
-  if (exit.kind === "timeout") return { outcome: "timeout", diagnosis: [] };
-  if (exit.code !== 0) return { outcome: "nonzero-exit", diagnosis: [] };
-  if (prediction === undefined) return { outcome: "no-prediction", diagnosis: [] };
-  const diagnosis = parsePrediction(prediction);
-  if (diagnosis === undefined) return { outcome: "invalid-prediction", diagnosis: [] };
-  return { outcome: "answered", diagnosis };
+  isPrediction: (text: string) => boolean,
+): Outcome {
+  if (exit.kind === "timeout") return "timeout";
+  if (exit.code !== 0) return "nonzero-exit";
+  if (prediction === undefined) return "no-prediction";
+  return isPrediction(prediction) ? "answered" : "invalid-prediction";
 }

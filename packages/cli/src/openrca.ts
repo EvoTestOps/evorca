@@ -684,7 +684,8 @@ async function runTask(
   const candidates = agent.seesCandidates ? { candidates: openRcaCandidates[scenario] } : {};
   await writeFile(join(taskDir, "task.json"), json({ ...task, ...candidates }));
   const name = `evorca-${runId}-${scenario}-${row}`;
-  const container = { runId, name, image: agent.imageId, agent, taskDir, dataDir, scenario, seed };
+  const telemetry = join(dataDir, scenario, "telemetry");
+  const container = { runId, name, image: agent.imageId, agent, taskDir, telemetry, seed };
   const logPath = join(taskDir, "log.txt");
   const started = performance.now();
   let exit: Exit | undefined;
@@ -729,7 +730,8 @@ async function runTask(
   const prediction = await readFile(join(taskDir, "out", "prediction.json"), "utf8").catch(
     () => undefined,
   );
-  const outcome = cutByRun ? "budget-exhausted" : outcomeOf(exit, prediction).outcome;
+  const isPrediction = (text: string) => parsePrediction(text) !== undefined;
+  const outcome = cutByRun ? "budget-exhausted" : outcomeOf(exit, prediction, isPrediction);
   const exitCode = exit.kind === "exited" ? exit.code : null;
   return { row, taskIndex, outcome, exitCode, seconds, usage };
 }

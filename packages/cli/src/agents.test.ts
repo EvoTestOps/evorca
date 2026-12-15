@@ -1,3 +1,4 @@
+import { parsePrediction } from "@evorca/openrca";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   agents,
@@ -16,8 +17,7 @@ const container: TaskContainer = {
   image: "sha256:0123",
   agent: agents.random,
   taskDir,
-  dataDir,
-  scenario: "telecom",
+  telemetry: `${dataDir}/telecom/telemetry`,
   seed: 42,
   model: undefined,
 };
@@ -162,7 +162,7 @@ describe("dockerRunArgs", () => {
     ]);
   });
 
-  it("mounts only the scenario's telemetry folder at /data, read-only", () => {
+  it("mounts only the task's telemetry folder at /data, read-only", () => {
     const agent = { ...container.agent, needsTelemetry: true };
     const mounts = valuesOf(dockerRunArgs({ ...container, agent }), "--mount");
 
@@ -223,12 +223,10 @@ describe("dockerRunArgs", () => {
 describe("outcomeOf", () => {
   const exited: Exit = { kind: "exited", code: 0 };
   const prediction = '{"1": {"root cause component": "docker_003"}}';
+  const isPrediction = (text: string) => parsePrediction(text) !== undefined;
 
-  it("scores the prediction of a container that exits with code 0", () => {
-    expect(outcomeOf(exited, prediction)).toEqual({
-      outcome: "answered",
-      diagnosis: [{ occurredAt: undefined, component: "docker_003", reason: undefined }],
-    });
+  it("answers with the prediction of a container that exits with code 0", () => {
+    expect(outcomeOf(exited, prediction, isPrediction)).toBe("answered");
   });
 
   it.each<[string, Exit, string | undefined]>([
@@ -237,7 +235,7 @@ describe("outcomeOf", () => {
     ["nonzero-exit", { kind: "exited", code: 1 }, prediction],
     ["nonzero-exit", { kind: "exited", code: null }, prediction],
     ["timeout", { kind: "timeout" }, prediction],
-  ])("scores the empty prediction for %s", (outcome, exit, text) => {
-    expect(outcomeOf(exit, text)).toEqual({ outcome, diagnosis: [] });
+  ])("ends with %s otherwise", (outcome, exit, text) => {
+    expect(outcomeOf(exit, text, isPrediction)).toBe(outcome);
   });
 });
