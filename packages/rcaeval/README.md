@@ -43,7 +43,7 @@ RCAEval benchmark support for evorca. It downloads the RE2 cases of [RCAEval](ht
 `src/scoring/index.ts` is the entry for a scorer. An agent runner never imports it.
 
 - `answerKey(scenario)` returns one `Answer` for each case, in case id order: the `service` and `fault` of the injection, its `repetition` from 1, and the case's split `group`. `faults` lists the six `Fault` values.
-- `scoreWithOfficialEvaluator({ predictionsPath, scenario, dataDir, cacheDir })` scores a predictions file against every case of the scenario and returns a `Score`: the number of cases with a prediction, the `Accuracy` over all cases and for each fault, and the rank of the root cause service in each case.
+- `scoreWithOfficialEvaluator({ predictionsPath, scenario, dataDir, cacheDir, cases })` scores a predictions file against the cases in `cases`, or against every case of the scenario without `cases`, and returns a `Score`: the number of cases with a prediction, the `Accuracy` over the scored cases and for each fault that they have, and the rank of the root cause service in each case.
 - `pinnedInputs` holds the dataset and its revision, for a report that names the data behind its scores.
 
 ## Lay out a scenario's data
@@ -142,8 +142,10 @@ const score = await scoreWithOfficialEvaluator({
   dataDir: "data/benchmarks/rcaeval",
   cacheDir: ".cache",
 });
-console.log(`AC@1 ${score.total.ac1}, Avg@5 ${score.total.avg5}, CPU ${score.byFault.cpu.avg5}`);
+console.log(`AC@1 ${score.total.ac1}, Avg@5 ${score.total.avg5}, CPU ${score.byFault.cpu?.avg5}`);
 ```
+
+To score only some cases, such as those of a pilot, pass their ids as `cases`. The evaluator then reads the answers of those cases only, so its totals cover only them, and a line in the predictions file for another case is an error.
 
 AC@k is the share of cases whose root cause service is among the first k services of the ranking. The evaluator trims and lower-cases each name, and it reads `cartservice_cpu` as `cartservice`. Avg@5 is the mean of AC@1 to AC@5. When the `re2-ob` data is in `data/benchmarks/rcaeval/`, `src/data.test.ts` checks that a ranking with the answer first scores an AC@1 of 1 and that the same ranking reversed scores 0.
 

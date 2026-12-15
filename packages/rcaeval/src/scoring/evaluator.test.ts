@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Answer } from "../catalog.js";
 import type { CaseView } from "../cases.js";
 import type { CaseId } from "../scenarios.js";
-import { officialAnswer } from "./evaluator.js";
+import { officialAnswer, scoreWithOfficialEvaluator } from "./evaluator.js";
 
 const view: CaseView = {
   injectTime: 1705354566,
@@ -50,5 +50,19 @@ describe("officialAnswer", () => {
       answer_in_candidates: false,
       indicator_in_candidates: false,
     });
+  });
+});
+
+describe("scoreWithOfficialEvaluator", () => {
+  it("refuses a case that the scenario does not have", async () => {
+    const score = scoreWithOfficialEvaluator({
+      predictionsPath: "predictions.jsonl",
+      scenario: "re2-ob",
+      dataDir: "data",
+      cacheDir: ".cache",
+      cases: ["re2-ob-00000000" as CaseId],
+    });
+
+    await expect(score).rejects.toThrow("re2-ob has no case re2-ob-00000000");
   });
 });
