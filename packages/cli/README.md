@@ -47,18 +47,20 @@ evorca optimize --benchmark=<benchmark> --resume=<optimization ID> [--jobs=<coun
                 [--test-budget-usd=<dollars>]
 evorca report --benchmark=<benchmark> [--scenario=<scenario>...] <run ID>...
 evorca watch --benchmark=<benchmark> [--scenario=<scenario>...] [<run ID>]
+evorca drift --benchmark=<benchmark> [--scenario=<scenario>...]
+             [--baseline=<run ID>...] [<run ID>...]
 ```
 
 - Without arguments, `evorca` opens the [interactive shell](#use-the-shell).
 - `--benchmark` is required. The benchmarks are `openrca` and `rcaeval`.
 - `--scenario` names one scenario and can repeat. Without it, the command uses every scenario of the benchmark. The `openrca` scenarios are `bank`, `telecom`, `market-cloudbed-1`, and `market-cloudbed-2`, and the `rcaeval` scenarios are `re2-ob`, `re2-ss`, and `re2-tt`.
-- `--agent` is required by `evorca evaluate`, unless it resumes a run. The agents are `random`, [`react`](../../agents/react/README.md), [`loglead`](../../agents/loglead/README.md), [`dspy-react`](../../agents/dspy-react/README.md), and [`skills`](../../agents/skills/README.md).
+- `--agent` is required by `evorca evaluate`, unless it resumes a run. The agents are `random`, [`react`](../../agents/react/README.md), [`loglead`](../../agents/loglead/README.md), [`dspy-react`](../../agents/dspy-react/README.md), [`skills`](../../agents/skills/README.md), and `loglead-skills`, the `loglead` agent with the `skills` agent's library, which runs the `loglead` image.
 - `--archive` names a dataset archive on disk and can repeat. `evorca fetch` and `evorca reproduce` read the files of that archive from disk instead of downloading them, and check them in the same way. See [Fetch a scenario](#fetch-a-scenario). `rcaeval` has no archive to read.
 - `--runs` sets how many complete runs `evorca evaluate` makes, one after another, with the same settings. Without it, the command makes one run. See [Repeat a run](#repeat-a-run).
 - `--rows` limits `evorca evaluate` to some rows of each scenario's list of tasks, which for `openrca` is its `query.csv` and for `rcaeval` its cases in case id order, counted from 0, such as `--rows=0,7,21` for a pilot. Without it, the command runs every task. It can repeat, and a value that starts with a scenario, such as `--rows=bank:3,4`, gives the rows of that scenario only. So `--rows=0,7 --rows=bank:3,4` runs rows 0 and 7 of each scenario but `bank`, and rows 3 and 4 of `bank`. The values for one scenario add up, so `--rows=bank:3 --rows=bank:4` also runs rows 3 and 4 of `bank`.
 - `--jobs` sets how many tasks `evorca evaluate` runs at once. Without it, the command uses the `jobs` of the run it resumes, or else the agent's `jobs`.
 - `--model` and `--effort` set the model that the agent calls and its effort. The only model is `claude-sonnet-5`, and its default effort is `high`. The efforts are `low`, `medium`, `high`, `xhigh`, and `max`.
-- `--skills-from` names an earlier run of an agent that keeps skills, such as `skills`. The new run starts with a copy of that run's `skills/` folder for each scenario. `--skills-mode` is `learning` or `frozen`. A `learning` run shows the model the feedback on each task, such as its scoring points, after its answer and lets it change the library. A `frozen` run uses the library and changes nothing. Without either option the run is `learning` and starts with an empty library, and with `--skills-from` alone it is `frozen`. A resume keeps the mode of the run. To measure what a library is worth, learn on some rows, then run other rows with `--skills-from=<that run> --rows=<the other rows>`.
+- `--skills-from` names an earlier run of an agent that keeps skills, such as `skills` or `loglead-skills`. The new run starts with a copy of that run's `skills/` folder for each scenario. `--skills-mode` is `learning` or `frozen`. A `learning` run shows the model the feedback on each task, such as its scoring points, after its answer and lets it change the library. A `frozen` run uses the library and changes nothing. Without either option the run is `learning` and starts with an empty library, and with `--skills-from` alone it is `frozen`. A resume keeps the mode of the run. To measure what a library is worth, learn on some rows, then run other rows with `--skills-from=<that run> --rows=<the other rows>`.
 - `--budget-usd` caps what the run spends on the model, in US dollars, and defaults to 50. `--task-budget-usd` caps what each task spends and defaults to 2.
 - The four model flags apply only to an agent that calls a model.
 - `--resume` continues the run with that ID. The run keeps its agent, seed, rows, and model settings. `--jobs` and `--budget-usd` can change. With `--scenario`, the command resumes only those scenarios of the run. Resuming one run of a `--runs` series finishes the whole series.
@@ -368,6 +370,46 @@ A `usage` is `null` for an agent that calls no model. Otherwise it counts the `r
 
 Each line of `requests.jsonl` is one request. A forwarded request has the time `at`, the HTTP `status`, the `seconds` it took, the API's `requestId`, the `error` type or `null`, the `tokens`, and the `costUsd`. A request that the proxy forwarded again after a failure also has `retry`, the number of the retry from 1. A denied request has `at`, `status`, and `error`. The file holds no prompt, no response, and no key.
 
+### Compare the tool use of runs
+
+`evorca drift` shows how each run used its tools, how far that drifts from a set of baseline runs, and how much of its log analysis went through LogLead. It reads only `run.json`, `scores.json`, and each task's `trajectory.jsonl`, never the telemetry, and never scores again. Unlike `evorca report`, it compares runs whose agents and settings differ. `--baseline` names a baseline run and can repeat. The other run IDs are the runs to compare, and a run may be in both sets. For each scenario that the runs cover, it prints three Markdown tables:
+
+- One row per run: the agent, the tasks, the mean of each of the benchmark's metrics, the mean steps per task, and the model seconds, the input tokens (cache writes and reads included), the output tokens, and the cost, summed over the tasks. Then the drift of its tool mix from the baseline runs other than itself, as the mean and the maximum, and its log steps and compliance, pooled over its tasks with logs. A run marked `*` is a baseline run.
+- One row per run with its tool mix, the share of each kind of tool call.
+- One row per task with the same columns, except the drift.
+
+The line above the tables gives the noise floor: the mean and the maximum drift between two baseline runs, over all pairs. A run whose drift stays within it moves no more than repeated baseline runs do.
+
+#### Tool mix and drift
+
+The tool mix counts the tool calls of each task's investigation that ran: a call that the agent refused, the `submit_answer` call, and the calls of the reflection are left out. Each call counts once, as one kind:
+
+- A LogLead tool counts as `loglead:<tool>`.
+- A bash command is read with sh-syntax, mvdan/sh's shell parser, and counts as the first of these kinds that one of its commands has: `skill`, a script in `/skills`; `log-root`, the `loglead` agent's `/agent/log_root.py` or `/agent/rcaeval_log_root.py`; `python+duckdb`, `python+pandas`, or `python`, Python whose code imports DuckDB, pandas, or neither; `duckdb`; `grep`, such as `grep` or `rg`; `awk/sed`; `read`, such as `cat`, `head`, or `tail` with a file; `list`, such as `ls`, `find`, or `du`; `text`, such as `sort`, `cut`, `wc`, or `head` in a pipe; `write`, such as `cat > file <<EOF`, `mkdir`, or `cp`; and `other`. `cd`, `echo`, and the like do not count, and a command that the parser cannot read is `unparsed`. Wrappers such as `timeout` and `nice` are skipped, and `sh -c` is read as the command it runs.
+
+The drift of a run from another is the Jensen-Shannon divergence of their tool mixes in bits, from 0 for the same mix to 1 for mixes that share no kind. Each run's mix pools the calls of all its tasks.
+
+#### LogLead compliance
+
+A log step is a tool call of the investigation that reads the system's logs:
+
+- `LogLead`: a LogLead tool other than `list_log_roots`, `close_log_root`, `list_mask_patterns`, `register_mask_pattern`, and `set_folder_names`, which never read a log line.
+- `Bash`: a bash call with a command that reads a log file itself. A reader is `cat`, `head`, `tail`, the `grep` family, `awk`, `sed`, `sort`, `cut`, `wc`, `jq`, `duckdb`, and the like, whose operands or input redirection name a log path. Python counts when its code, the code of the script that it runs, or its arguments name a log path.
+- `Code`: a bash call whose Python code, or the source of the script that it runs, imports the LogLead library. It counts here whatever else it reads.
+- `Unknown`: a bash call that runs a script whose source the trajectory does not hold, without a log path among its arguments, or that the parser cannot read.
+
+A log path is a path that names a log file of the telemetry or a folder of logs written for LogLead:
+
+- for `openrca`, a path with a `log` folder, such as `/data/2021_03_04/log/log_service.csv`, or the name `log_service.csv` or `log_proxy.csv`;
+- for `rcaeval`, `logs.parquet`;
+- for both, the `--out` folder of a run of the log-root scripts, and the `path` or `out_dir` of a LogLead call, and any path under them.
+
+Relative paths are resolved against the folder of the last `cd`. A script's source is known when the task wrote it with a heredoc, such as `cat > /tmp/a.py <<'EOF'`, or when it is a skill whose source a tool event of the task records. The log-root scripts read logs to write them for LogLead, and listing or sizing a log file reads no line, so neither is a log step.
+
+The compliance of a task is LogLead / (LogLead + Bash). `Code` and `Unknown` are counted and shown, and they stay out of the share. A task without logs shows `n/a (no logs)`: OpenRCA's `telecom` has no log files, as the pinned telemetry of `@evorca/openrca` lists, and an RCAEval case has logs when its instruction lists `logs.parquet`. A task with logs and no log step shows `-`. The compliance of a run pools the log steps of its tasks with logs.
+
+The rule reads what a command names, not what it does with it. It misses a read of logs whose path the command does not name, such as `find /tmp/logs | xargs grep ERROR` or a path built at run time, which makes `Bash` too low. It counts code that names a log path but reads only its schema, such as DuckDB's `DESCRIBE` of `logs.parquet`, which makes `Bash` too high.
+
 ### Watch a run
 
 `evorca watch` shows a run full screen, in the grays of the shell, while `evorca evaluate` runs it. Open a second terminal at the repository root and run:
@@ -507,10 +549,11 @@ Each agent has a folder, `agents/<name>/` at the repository root, with a `Docker
 | `resources`      | The container's `memoryMiB`, `tmpMiB` for `/tmp`, `cpus`, and `pids`.            |
 | `jobs`           | How many tasks run at once without `--jobs`.                                     |
 | `keepsSkills`    | Optional. The tasks of a scenario in a run share a writable folder at `/skills`. |
+| `folder`         | Optional. The agent's folder under `agents/`, if it is not the agent's name.     |
 
 RCA-Agent sees the candidates, so an agent with `seesCandidates` answers under the same conditions. The [`@evorca/openrca` README](../openrca/README.md#show-an-agent-the-candidates) explains the choice.
 
-`evorca evaluate` tags the agent's image `evorca-agent-<name>:<folder hash>`. The hash covers every file in the folder outside `node_modules`, so a change to a file builds a new image. The containers run the image by its ID, which `run.json` records.
+`evorca evaluate` tags the agent's image `evorca-agent-<folder>:<folder hash>`, so two agents with one folder share an image. The hash covers every file in the folder outside `node_modules`, so a change to a file builds a new image. The containers run the image by its ID, which `run.json` records.
 
 The container of a task sees:
 
@@ -523,7 +566,7 @@ The container of a task sees:
 - `EVORCA_SEED`, the seed of the run, and `EVORCA_TASK_TIMEOUT_SECONDS`, the agent's `timeoutSeconds`.
 - If the agent needs a model, `ANTHROPIC_BASE_URL`, the URL of the model proxy, and `ANTHROPIC_API_KEY`, a token that the proxy accepts only while the task runs. The token is never the real API key. `EVORCA_MODEL` and `EVORCA_EFFORT` name the run's model and effort, and `EVORCA_TASK_BUDGET_USD` gives the task's budget.
 
-An agent without `needsModel` gets no network. Every container has a read-only root file system. It runs as user `65534:65534` with no Linux capabilities and `no-new-privileges`, and it gets the memory, CPUs, and processes of the agent's `resources`. The `random` agent gets 1024 MiB of memory, a 64 MiB `/tmp`, one CPU, and at most 128 processes, and it runs one task at a time. The `react` agent gets 3072 MiB, a 1024 MiB `/tmp`, two CPUs, and 256 processes for an hour, and it runs two tasks at a time, so their 6 GiB fit in a Docker machine of 8 GB. The `loglead` and `dspy-react` agents get the same as `react`. Each container carries the label `evorca.run=<run ID>`.
+An agent without `needsModel` gets no network. Every container has a read-only root file system. It runs as user `65534:65534` with no Linux capabilities and `no-new-privileges`, and it gets the memory, CPUs, and processes of the agent's `resources`. The `random` agent gets 1024 MiB of memory, a 64 MiB `/tmp`, one CPU, and at most 128 processes, and it runs one task at a time. The `react` agent gets 3072 MiB, a 1024 MiB `/tmp`, two CPUs, and 256 processes for an hour, and it runs two tasks at a time, so their 6 GiB fit in a Docker machine of 8 GB. The `loglead` and `dspy-react` agents get the same as `react`, and so do `skills` and `loglead-skills`, which run one task at a time. Each container carries the label `evorca.run=<run ID>`.
 
 Each task ends with one outcome. Only `answered` scores the agent's answer. Every other outcome scores the empty prediction `{}`, which scores 0.
 

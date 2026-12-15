@@ -212,7 +212,8 @@ function duration(seconds: number): string {
   return `${Math.floor(whole / 3600)}:${minutes}:${String(whole % 60).padStart(2, "0")}`;
 }
 
-function printTable(header: readonly string[], rows: readonly (readonly string[])[]) {
+/** Prints a Markdown table, with the first column left-aligned and the others right-aligned. */
+export function printTable(header: readonly string[], rows: readonly (readonly string[])[]) {
   const widths = header.map((cell, column) =>
     Math.max(3, cell.length, ...rows.map((row) => row[column]?.length ?? 0)),
   );
