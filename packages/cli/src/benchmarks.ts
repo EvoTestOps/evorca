@@ -1,7 +1,7 @@
 /**
  * What a benchmark gives evorca: its scenarios and how to fetch them, the tasks
- * of each scenario, what an agent reads for a task, and how to score the
- * agent's answers. `evorca evaluate`, `evorca report`, `evorca watch`, and the
+ * of each scenario, what an agent reads for a task, what an agent that learns
+ * sees of a task once it answers, and how to score the agent's answers. `evorca evaluate`, `evorca report`, `evorca watch`, and the
  * `/benchmark` picker run every benchmark through a {@link Benchmark}, and the
  * `benchmarks` table in `main.ts` names each one.
  *
@@ -115,10 +115,13 @@ export type Summary = Readonly<Record<string, Accuracy>> & { readonly total: Acc
  * and returns it.
  *
  * `readTasks` returns the tasks of a scenario in row order, or undefined while
- * they are not on disk. `isPrediction` says whether the text of
- * `/out/prediction.json` is a prediction. `score` scores the predictions of a
- * run and returns its {@link Scores}. A task without a prediction scores as an
- * empty answer.
+ * they are not on disk. `readFeedback` returns the feedback on each task of a
+ * scenario in row order, the JSON that an agent that learns skills reads at
+ * `/feedback/feedback.json` once it has answered the task. The feedback states
+ * the answer, so it is not part of a {@link Task}. `isPrediction` says whether
+ * the text of `/out/prediction.json` is a prediction. `score` scores the
+ * predictions of a run and returns its {@link Scores}. A task without a
+ * prediction scores as an empty answer.
  */
 export type Benchmark = {
   readonly name: string;
@@ -137,6 +140,7 @@ export type Benchmark = {
     }) => Promise<boolean>;
   };
   readonly readTasks: (scenario: string, dataDir: string) => Promise<readonly Task[] | undefined>;
+  readonly readFeedback: (scenario: string, dataDir: string) => Promise<readonly unknown[]>;
   readonly isPrediction: (text: string) => boolean;
   readonly score: (request: ScoreRequest) => Promise<Scores>;
 };

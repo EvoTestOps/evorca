@@ -51,6 +51,23 @@ export type OpenRcaTask = {
 };
 
 /**
+ * Reads the scoring points of the tasks in `<dataDir>/<scenario>/query.csv`,
+ * one text per row, in file order. They state the true root causes, so they
+ * must reach an agent only after it has answered the task.
+ *
+ * @throws Error if `query.csv` cannot be read or lacks a column of {@link readTasks}.
+ */
+export async function readScoringPoints(
+  scenario: OpenRcaScenario,
+  dataDir: string,
+): Promise<string[]> {
+  const text = await readFile(scenarioPath(dataDir, scenario, "query.csv"), "utf8");
+  return parseCsv(text, ["task_index", "instruction", "scoring_points"]).map(
+    (record) => record.scoring_points,
+  );
+}
+
+/**
  * Parses the text of a `task_index` field.
  *
  * @throws Error if `value` is not one of `task_1` to `task_7`.

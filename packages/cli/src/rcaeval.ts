@@ -4,6 +4,7 @@
  * is its case id, which comes from the case's telemetry and not from its
  * answer. An agent sees the case's folder at `/data`, and RCAEval's own
  * evaluator scores its ranking of the candidate services at the service level.
+ * An agent that learns skills sees the case's root cause once it has answered.
  *
  * A case's fault is part of its answer, so no task has a group before the run.
  * The evaluator gives the fault of each case, and its own totals over the
@@ -36,7 +37,8 @@ import type { Accuracy, Benchmark, FetchRequest, FileProgress } from "./benchmar
 /**
  * RCAEval, whose `/task.json` is the task as `readTasks` of `@evorca/rcaeval`
  * reads it. The answer is `{"ranking": [...]}`, the most likely root cause
- * service first.
+ * service first. The feedback on a task is its root cause,
+ * `{"service": <service>, "fault": <fault>}`.
  */
 export const rcaeval: Benchmark = {
   name: "rcaeval",
@@ -66,6 +68,9 @@ export const rcaeval: Benchmark = {
       candidates,
       telemetry: casePath(dataDir, name, brief.case),
     }));
+  },
+  async readFeedback(scenario) {
+    return answerKey(nameOf(scenario)).map(({ service, fault }) => ({ service, fault }));
   },
   isPrediction: (text) => parsePrediction(text) !== undefined,
   async score({ scenario, rows, predictions, runDir, dataDir, cacheDir }) {

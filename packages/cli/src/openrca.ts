@@ -2,8 +2,10 @@
  * OpenRCA as a benchmark of evorca. A task is a row of a scenario's
  * `query.csv`, labeled by its task index and grouped by its difficulty. An
  * agent sees the scenario's telemetry, and OpenRCA's official evaluator scores
- * its answers, strictly and with partial credit. `evorca reproduce` checks that
- * evorca reproduces the scores in OpenRCA's archive of RCA-Agent predictions.
+ * its answers, strictly and with partial credit. An agent that learns skills
+ * sees the task's scoring points once it has answered. `evorca reproduce`
+ * checks that evorca reproduces the scores in OpenRCA's archive of RCA-Agent
+ * predictions.
  *
  * @module
  */
@@ -23,6 +25,7 @@ import { answerKeyFiles, fetchOpenRcaData } from "@evorca/openrca/dataset";
 import {
   evaluatorVersions,
   pinnedInputs,
+  readScoringPoints,
   reproduceArchive,
   scoreWithOfficialEvaluator,
   summarize,
@@ -31,7 +34,10 @@ import {
 } from "@evorca/openrca/scoring";
 import { printSummary, type Benchmark } from "./benchmarks.js";
 
-/** OpenRCA, whose `/task.json` is the task as `readTasks` of `@evorca/openrca` reads it. */
+/**
+ * OpenRCA, whose `/task.json` is the task as `readTasks` of `@evorca/openrca`
+ * reads it, and whose feedback on a task is `{"scoringPoints": <text>}`.
+ */
 export const openrca: Benchmark = {
   name: "openrca",
   scenarios: Object.keys(openRcaScenarios),
@@ -63,6 +69,10 @@ export const openrca: Benchmark = {
       candidates: openRcaCandidates[name],
       telemetry,
     }));
+  },
+  async readFeedback(scenario, dataDir) {
+    const points = await readScoringPoints(nameOf(scenario), dataDir);
+    return points.map((scoringPoints) => ({ scoringPoints }));
   },
   isPrediction: (text) => parsePrediction(text) !== undefined,
   async score({ scenario, rows, predictions, runDir, dataDir, cacheDir }) {

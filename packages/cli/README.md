@@ -31,7 +31,8 @@ evorca reproduce --benchmark=<benchmark> [--scenario=<scenario>...] [--archive=<
 evorca evaluate --benchmark=<benchmark> --agent=<agent> [--scenario=<scenario>...]
                 [--runs=<count>] [--rows=[<scenario>:]<row>,...] [--jobs=<count>]
                 [--model=<model>] [--effort=<effort>] [--budget-usd=<dollars>]
-                [--task-budget-usd=<dollars>] [--plain]
+                [--task-budget-usd=<dollars>] [--skills-from=<run ID>]
+                [--skills-mode=<learning|frozen>] [--plain]
 evorca evaluate --benchmark=<benchmark> --resume=<run ID> [--scenario=<scenario>...]
                 [--jobs=<count>] [--budget-usd=<dollars>] [--plain]
 evorca report --benchmark=<benchmark> [--scenario=<scenario>...] <run ID>...
@@ -41,12 +42,13 @@ evorca watch --benchmark=<benchmark> [--scenario=<scenario>...] [<run ID>]
 - Without arguments, `evorca` opens the [interactive shell](#use-the-shell).
 - `--benchmark` is required. The benchmarks are `openrca` and `rcaeval`.
 - `--scenario` names one scenario and can repeat. Without it, the command uses every scenario of the benchmark. The `openrca` scenarios are `bank`, `telecom`, `market-cloudbed-1`, and `market-cloudbed-2`, and the `rcaeval` scenarios are `re2-ob`, `re2-ss`, and `re2-tt`.
-- `--agent` is required by `evorca evaluate`, unless it resumes a run. The agents are `random`, [`react`](../../agents/react/README.md), [`loglead`](../../agents/loglead/README.md), and [`dspy-react`](../../agents/dspy-react/README.md).
+- `--agent` is required by `evorca evaluate`, unless it resumes a run. The agents are `random`, [`react`](../../agents/react/README.md), [`loglead`](../../agents/loglead/README.md), [`dspy-react`](../../agents/dspy-react/README.md), and [`skills`](../../agents/skills/README.md).
 - `--archive` names a dataset archive on disk and can repeat. `evorca fetch` and `evorca reproduce` read the files of that archive from disk instead of downloading them, and check them in the same way. See [Fetch a scenario](#fetch-a-scenario). `rcaeval` has no archive to read.
 - `--runs` sets how many complete runs `evorca evaluate` makes, one after another, with the same settings. Without it, the command makes one run. See [Repeat a run](#repeat-a-run).
 - `--rows` limits `evorca evaluate` to some rows of each scenario's list of tasks, which for `openrca` is its `query.csv` and for `rcaeval` its cases in case id order, counted from 0, such as `--rows=0,7,21` for a pilot. Without it, the command runs every task. It can repeat, and a value that starts with a scenario, such as `--rows=bank:3,4`, gives the rows of that scenario only. So `--rows=0,7 --rows=bank:3,4` runs rows 0 and 7 of each scenario but `bank`, and rows 3 and 4 of `bank`. The values for one scenario add up, so `--rows=bank:3 --rows=bank:4` also runs rows 3 and 4 of `bank`.
 - `--jobs` sets how many tasks `evorca evaluate` runs at once. Without it, the command uses the `jobs` of the run it resumes, or else the agent's `jobs`.
 - `--model` and `--effort` set the model that the agent calls and its effort. The only model is `claude-sonnet-5`, and its default effort is `high`. The efforts are `low`, `medium`, `high`, `xhigh`, and `max`.
+- `--skills-from` names an earlier run of an agent that keeps skills, such as `skills`. The new run starts with a copy of that run's `skills/` folder for each scenario. `--skills-mode` is `learning` or `frozen`. A `learning` run shows the model the feedback on each task, such as its scoring points, after its answer and lets it change the library. A `frozen` run uses the library and changes nothing. Without either option the run is `learning` and starts with an empty library, and with `--skills-from` alone it is `frozen`. A resume keeps the mode of the run. To measure what a library is worth, learn on some rows, then run other rows with `--skills-from=<that run> --rows=<the other rows>`.
 - `--budget-usd` caps what the run spends on the model, in US dollars, and defaults to 50. `--task-budget-usd` caps what each task spends and defaults to 2.
 - The four model flags apply only to an agent that calls a model.
 - `--resume` continues the run with that ID. The run keeps its agent, seed, rows, and model settings. `--jobs` and `--budget-usd` can change. With `--scenario`, the command resumes only those scenarios of the run. Resuming one run of a `--runs` series finishes the whole series.
@@ -313,7 +315,7 @@ To print the summary of finished runs again, name their run IDs:
 pnpm evorca report --benchmark=openrca --scenario=telecom 20261118T062557Z-react-1 20261118T062557Z-react-2
 ```
 
-`evorca report` reads only `run.json` and `scores.json`, and never scores again. It leaves out each run that a resume would continue, and names it. That includes a run with `budget-exhausted` tasks, which a resume with a larger `--budget-usd` finishes. It also names each run that does not cover a scenario. If no run of a scenario is finished, it says so, prints the other scenarios, and exits with code 1. It refuses runs whose agent, rows, or model settings differ, and names each setting that differs. The seed may differ, and the runs may come from several series or from single runs. So to add five runs to the series of seeds 7 to 11, run `--runs=5` with `EVORCA_SEED=12`, then report all ten.
+`evorca report` reads only `run.json` and `scores.json`, and never scores again. It leaves out each run that a resume would continue, and names it. That includes a run with `budget-exhausted` tasks, which a resume with a larger `--budget-usd` finishes. It also names each run that does not cover a scenario. If no run of a scenario is finished, it says so, prints the other scenarios, and exits with code 1. It refuses runs whose agent, skills phase, rows, or model settings differ, and names each setting that differs. The seed may differ, and the runs may come from several series or from single runs. So to add five runs to the series of seeds 7 to 11, run `--runs=5` with `EVORCA_SEED=12`, then report all ten.
 
 ### Read a run
 
@@ -407,6 +409,7 @@ Each agent has a folder, `agents/<name>/` at the repository root, with a `Docker
 | `timeoutSeconds` | `evorca evaluate` kills the container of a task that runs longer than this time. |
 | `resources`      | The container's `memoryMiB`, `tmpMiB` for `/tmp`, `cpus`, and `pids`.            |
 | `jobs`           | How many tasks run at once without `--jobs`.                                     |
+| `keepsSkills`    | Optional. The tasks of a scenario in a run share a writable folder at `/skills`. |
 
 RCA-Agent sees the candidates, so an agent with `seesCandidates` answers under the same conditions. The [`@evorca/openrca` README](../openrca/README.md#show-an-agent-the-candidates) explains the choice.
 
@@ -418,6 +421,8 @@ The container of a task sees:
 - `/out`, writable. The agent writes its answer to `/out/prediction.json` as OpenRCA prediction JSON, such as `{"1": {"root cause occurrence datetime": "2020-04-11 00:05:00", "root cause component": "docker_003", "root cause reason": "CPU fault"}}`. For `rcaeval`, the answer is a ranking of services, the most likely root cause first, such as `{"ranking": ["cartservice", "redis"]}`.
 - `/data`, read-only, only if the agent needs telemetry. It is the folder of the task's telemetry, which for `openrca` is `data/benchmarks/openrca/<scenario>/telemetry/`. The container never sees `query.csv` or `record.csv`, which hold the answers. For `rcaeval`, it is the case's folder, `data/benchmarks/rcaeval/<scenario>/<case>/`, whose files name no answer.
 - `/tmp`, a folder in memory of `tmpMiB`. Its files count toward the container's memory.
+- `/feedback`, read-only, only in a `learning` run of an agent that keeps skills. Once the task's `prediction.json` exists, the runner writes `feedback.json` there with the benchmark's feedback on the task, which for `openrca` is `{"scoringPoints": "<the task's scoring points>"}`.
+- `/skills`, only if the agent keeps skills, writable unless the run is `frozen`. It is the folder `skills/` in the run's folder of the scenario, so each task finds what the tasks before it saved. Such an agent runs one task at a time, in row order, and `evorca evaluate` refuses a larger `--jobs`. A resume keeps the folder.
 - `EVORCA_SEED`, the seed of the run, and `EVORCA_TASK_TIMEOUT_SECONDS`, the agent's `timeoutSeconds`.
 - If the agent needs a model, `ANTHROPIC_BASE_URL`, the URL of the model proxy, and `ANTHROPIC_API_KEY`, a token that the proxy accepts only while the task runs. The token is never the real API key. `EVORCA_MODEL` and `EVORCA_EFFORT` name the run's model and effort, and `EVORCA_TASK_BUDGET_USD` gives the task's budget.
 
