@@ -1,15 +1,17 @@
 /**
- * The `react` agent, the baseline of an evorca evaluation: Claude in a ReAct
- * loop with a bash tool over the telemetry and a tool to submit the answer,
- * with no memory between tasks and no self-improvement.
+ * The `loglead` agent: the `react` baseline with the tools of the LogLead MCP
+ * server. Claude investigates in a ReAct loop with a bash tool over the
+ * telemetry, the LogLead tools for the logs, and a tool to submit the answer,
+ * with no memory between tasks and no self-improvement. It answers OpenRCA and
+ * RCAEval tasks.
  *
  * The image runs this file. It reads the task from `/task.json` and its
  * settings from the environment, investigates the telemetry in `/data`, and
- * writes three files to `/out`: `prediction.json`, the answer as OpenRCA
- * prediction JSON, if it has one; `trajectory.jsonl`, one line per event as
- * it happens; and `summary.json`, how the task ended and what it cost. The
- * process exits with 0 whenever the loop ends, with or without an answer, and
- * with 1 only if the agent itself fails.
+ * writes three files to `/out`: `prediction.json`, the answer in the
+ * prediction JSON of the task's benchmark, if it has one; `trajectory.jsonl`,
+ * one line per event as it happens; and `summary.json`, how the task ended and
+ * what it cost. The process exits with 0 whenever the loop ends, with or
+ * without an answer, and with 1 only if the agent itself fails.
  *
  * The environment:
  * - `ANTHROPIC_BASE_URL` and `ANTHROPIC_API_KEY`, which the SDK reads.
@@ -26,11 +28,11 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import Anthropic from "@anthropic-ai/sdk";
 import background from "../background.json" with { type: "json" };
-import { formatPrediction } from "./answer.ts";
 import { BashSession } from "./bash.ts";
 import { efforts, investigate, type Effort, type Event, type Outcome } from "./loop.ts";
 import { startMcpServer, type ToolServer } from "./mcp.ts";
 import { buildPrompt, type Background, type Limits, type Prompt } from "./prompt.ts";
+import { buildRcaEvalPrompt } from "./rcaeval.ts";
 import { parseTask, type Task } from "./task.ts";
 import { prices, type Prices } from "./usage.ts";
 
@@ -48,7 +50,7 @@ export type Config = {
  * What `summary.json` holds. `stepsByTool` counts the tool calls that ran by
  * the tool's name, so it shows how much of the investigation used LogLead.
  */
-export type Summary = Omit<Outcome, "causes" | "costUsd"> & {
+export type Summary = Omit<Outcome, "prediction" | "costUsd"> & {
   readonly stepsByTool: Readonly<Record<string, number>>;
   readonly model: string;
   readonly effort: Effort;
@@ -134,7 +136,10 @@ export async function runTask(run: TaskRun): Promise<Summary> {
   const taskLimits = run.limits ?? limits;
   const startedAt = now();
   const logLead = await run.startLogLead(taskLimits.commandTimeoutSeconds * 1000);
-  const prompt = buildPrompt(task, typedBackground, taskLimits, logLead);
+  const prompt =
+    task.benchmark === "rcaeval"
+      ? buildRcaEvalPrompt(task, taskLimits, logLead)
+      : buildPrompt(task, typedBackground, taskLimits, logLead);
   const softBudgetUsd = config.budgetUsd === undefined ? undefined : config.budgetUsd * wrapUpShare;
   const deadline =
     config.timeoutSeconds === undefined
@@ -172,7 +177,6 @@ export async function runTask(run: TaskRun): Promise<Summary> {
     outcome = await investigate({
       client,
       prompt,
-      task,
       shell,
       logLead,
       limits: taskLimits,
@@ -191,11 +195,11 @@ export async function runTask(run: TaskRun): Promise<Summary> {
     shell.restart();
     logLead.close();
   }
-  if (outcome.causes.length > 0) {
-    await writeFile(join(outDir, "prediction.json"), formatPrediction(outcome.causes));
+  if (outcome.prediction !== undefined) {
+    await writeFile(join(outDir, "prediction.json"), outcome.prediction);
   }
   const endedAt = now();
-  const { causes: _, costUsd, ...rest } = outcome;
+  const { prediction: _, costUsd, ...rest } = outcome;
   const summary: Summary = {
     ...rest,
     stepsByTool,
