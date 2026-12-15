@@ -47,6 +47,8 @@ evorca optimize --benchmark=<benchmark> --resume=<optimization ID> [--jobs=<coun
                 [--test-budget-usd=<dollars>]
 evorca report --benchmark=<benchmark> [--scenario=<scenario>...] <run ID>...
 evorca watch --benchmark=<benchmark> [--scenario=<scenario>...] [<run ID>]
+evorca drift --benchmark=<benchmark> [--scenario=<scenario>...]
+             [--baseline=<run ID>...] [<run ID>...]
 ```
 
 - Without arguments, `evorca` opens the [interactive shell](#use-the-shell).
@@ -367,6 +369,46 @@ The command writes `run.json` before the first task and again after each task. I
 A `usage` is `null` for an agent that calls no model. Otherwise it counts the `requests` that the proxy forwarded, the `upstreamErrors` among them, and the `deniedRequests`. It says whether a budget denied a request, in `budgetExhausted`, and how long the API took, in `modelSeconds`. It sums the `inputTokens`, `outputTokens`, `cacheCreation5mInputTokens`, `cacheCreation1hInputTokens`, and `cacheReadInputTokens`, and gives the `costUsd`.
 
 Each line of `requests.jsonl` is one request. A forwarded request has the time `at`, the HTTP `status`, the `seconds` it took, the API's `requestId`, the `error` type or `null`, the `tokens`, and the `costUsd`. A denied request has `at`, `status`, and `error`. The file holds no prompt, no response, and no key.
+
+### Compare the tool use of runs
+
+`evorca drift` shows how each run used its tools, how far that drifts from a set of baseline runs, and how much of its log analysis went through LogLead. It reads only `run.json`, `scores.json`, and each task's `trajectory.jsonl`, never the telemetry, and never scores again. Unlike `evorca report`, it compares runs whose agents and settings differ. `--baseline` names a baseline run and can repeat. The other run IDs are the runs to compare, and a run may be in both sets. For each scenario that the runs cover, it prints three Markdown tables:
+
+- One row per run: the agent, the tasks, the mean of each of the benchmark's metrics, the mean steps per task, and the model seconds, the input tokens (cache writes and reads included), the output tokens, and the cost, summed over the tasks. Then the drift of its tool mix from the baseline runs other than itself, as the mean and the maximum, and its log steps and compliance, pooled over its tasks with logs. A run marked `*` is a baseline run.
+- One row per run with its tool mix, the share of each kind of tool call.
+- One row per task with the same columns, except the drift.
+
+The line above the tables gives the noise floor: the mean and the maximum drift between two baseline runs, over all pairs. A run whose drift stays within it moves no more than repeated baseline runs do.
+
+#### Tool mix and drift
+
+The tool mix counts the tool calls of each task's investigation that ran: a call that the agent refused, the `submit_answer` call, and the calls of the reflection are left out. Each call counts once, as one kind:
+
+- A LogLead tool counts as `loglead:<tool>`.
+- A bash command is read with sh-syntax, mvdan/sh's shell parser, and counts as the first of these kinds that one of its commands has: `skill`, a script in `/skills`; `log-root`, the `loglead` agent's `/agent/log_root.py` or `/agent/rcaeval_log_root.py`; `python+duckdb`, `python+pandas`, or `python`, Python whose code imports DuckDB, pandas, or neither; `duckdb`; `grep`, such as `grep` or `rg`; `awk/sed`; `read`, such as `cat`, `head`, or `tail` with a file; `list`, such as `ls`, `find`, or `du`; `text`, such as `sort`, `cut`, `wc`, or `head` in a pipe; `write`, such as `cat > file <<EOF`, `mkdir`, or `cp`; and `other`. `cd`, `echo`, and the like do not count, and a command that the parser cannot read is `unparsed`. Wrappers such as `timeout` and `nice` are skipped, and `sh -c` is read as the command it runs.
+
+The drift of a run from another is the Jensen-Shannon divergence of their tool mixes in bits, from 0 for the same mix to 1 for mixes that share no kind. Each run's mix pools the calls of all its tasks.
+
+#### LogLead compliance
+
+A log step is a tool call of the investigation that reads the system's logs:
+
+- `LogLead`: a LogLead tool other than `list_log_roots`, `close_log_root`, `list_mask_patterns`, `register_mask_pattern`, and `set_folder_names`, which never read a log line.
+- `Bash`: a bash call with a command that reads a log file itself. A reader is `cat`, `head`, `tail`, the `grep` family, `awk`, `sed`, `sort`, `cut`, `wc`, `jq`, `duckdb`, and the like, whose operands or input redirection name a log path. Python counts when its code, the code of the script that it runs, or its arguments name a log path.
+- `Code`: a bash call whose Python code, or the source of the script that it runs, imports the LogLead library. It counts here whatever else it reads.
+- `Unknown`: a bash call that runs a script whose source the trajectory does not hold, without a log path among its arguments, or that the parser cannot read.
+
+A log path is a path that names a log file of the telemetry or a folder of logs written for LogLead:
+
+- for `openrca`, a path with a `log` folder, such as `/data/2021_03_04/log/log_service.csv`, or the name `log_service.csv` or `log_proxy.csv`;
+- for `rcaeval`, `logs.parquet`;
+- for both, the `--out` folder of a run of the log-root scripts, and the `path` or `out_dir` of a LogLead call, and any path under them.
+
+Relative paths are resolved against the folder of the last `cd`. A script's source is known when the task wrote it with a heredoc, such as `cat > /tmp/a.py <<'EOF'`, or when it is a skill whose source a tool event of the task records. The log-root scripts read logs to write them for LogLead, and listing or sizing a log file reads no line, so neither is a log step.
+
+The compliance of a task is LogLead / (LogLead + Bash). `Code` and `Unknown` are counted and shown, and they stay out of the share. A task without logs shows `n/a (no logs)`: OpenRCA's `telecom` has no log files, as the pinned telemetry of `@evorca/openrca` lists, and an RCAEval case has logs when its instruction lists `logs.parquet`. A task with logs and no log step shows `-`. The compliance of a run pools the log steps of its tasks with logs.
+
+The rule reads what a command names, not what it does with it. It misses a read of logs whose path the command does not name, such as `find /tmp/logs | xargs grep ERROR` or a path built at run time, which makes `Bash` too low. It counts code that names a log path but reads only its schema, such as DuckDB's `DESCRIBE` of `logs.parquet`, which makes `Bash` too high.
 
 ### Watch a run
 
