@@ -57,6 +57,18 @@ describe.skipIf(!existsSync(join(dataDir, "re2-ob")))("rcaeval on the re2-ob dat
     }
   });
 
+  it("gives the feedback on each row: the root cause of the row's case", async () => {
+    const [tasks] = await tasksAndRun();
+
+    const feedback = await rcaeval.readFeedback("re2-ob", dataDir);
+
+    expect(feedback).toHaveLength(tasks.length);
+    for (const task of tasks) {
+      const { service, fault } = answers.find((answer) => answer.case === task.label)!;
+      expect(feedback[task.row]).toEqual({ service, fault });
+    }
+  });
+
   it("summarizes a run with the evaluator's own totals and gives each task its fault", async () => {
     const [tasks, runDir] = await tasksAndRun();
     const predictions = new Map(
