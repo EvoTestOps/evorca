@@ -25,16 +25,16 @@
  * refusal ends the loop. So does an API error that the SDK gives up on, such
  * as the model proxy's `evorca_budget_exhausted` 403, after which no model is
  * left to ask. Every outcome keeps the best answer so far: the submitted one,
- * or the valid fields of the last rejected one that had any. Whatever ends the
+ * or the valid part of the last rejected one that had any. Whatever ends the
  * reflection, the submitted answer stands.
  *
  * @module
  */
 import Anthropic, { APIError, PermissionDeniedError } from "@anthropic-ai/sdk";
-import { readAnswer, submitAnswer, type Cause } from "./answer.ts";
+import { submitAnswer } from "./answer.ts";
 import { describeResult, type BashSession, type CommandEnd } from "./bash.ts";
 import { bash, type Limits, type Prompt } from "./prompt.ts";
-import { isRecord, type Task } from "./task.ts";
+import { isRecord } from "./task.ts";
 import { addUsage, costUsd, noUsage, type Prices, type Usage } from "./usage.ts";
 
 /** The effort levels of `output_config.effort`. */
@@ -98,18 +98,18 @@ export type ApiErrorSummary = {
 };
 
 /**
- * How the loop ended. `causes` is the submitted answer, or else the valid
- * fields of the last rejected one that had any, or else empty. `steps` counts
- * the tool calls of the investigation that ran, and `turns` the model
- * responses, discarded ones and those of the reflection included. `usage` and
- * `costUsd` cover the whole task. `reflection` is null if the loop ended
- * before or at the answer.
+ * How the loop ended. `prediction` is the submitted answer as the task's
+ * prediction JSON, or else that of the valid part of the last rejected answer
+ * that had one, or else undefined. `steps` counts the tool calls of the
+ * investigation that ran, and `turns` the model responses, discarded ones and
+ * those of the reflection included. `usage` and `costUsd` cover the whole
+ * task. `reflection` is null if the loop ended before or at the answer.
  */
 export type Outcome = {
   readonly stopCause: StopCause;
   readonly wrapUp: WrapUpReason | null;
   readonly answer: "submitted" | "partial" | "none";
-  readonly causes: readonly Cause[];
+  readonly prediction: string | undefined;
   readonly steps: number;
   readonly turns: number;
   readonly usage: Usage;
@@ -145,20 +145,20 @@ export type Event =
   | ({ readonly type: "api-error" } & ApiErrorSummary);
 
 /**
- * What {@link investigate} works with. The loop awaits `onAnswer` with the
- * submitted answer before the reflection starts. `onAnswer` returns the
- * task's scoring points if the runner shows them, which the reflection message
- * then quotes. `now` returns milliseconds since the epoch.
+ * What {@link investigate} works with. The prompt reads each `submit_answer`
+ * call. The loop awaits `onAnswer` with the submitted prediction before the
+ * reflection starts. `onAnswer` returns the runner's feedback on the task, if
+ * it shows any, which the reflection message then quotes. `now` returns
+ * milliseconds since the epoch.
  */
 export type LoopOptions = {
   readonly client: Anthropic;
   readonly prompt: Prompt;
-  readonly task: Task;
   readonly shell: BashSession;
   readonly settings: Settings;
   readonly limits: Limits;
   readonly log: (event: Event) => void;
-  readonly onAnswer?: (causes: readonly Cause[]) => Promise<string | undefined>;
+  readonly onAnswer?: (prediction: string) => Promise<string | undefined>;
   readonly now?: () => number;
 };
 
@@ -168,7 +168,7 @@ type Phase =
 
 /** The answer that started the reflection, and the loop's state at that moment. */
 type Answered = {
-  readonly causes: readonly Cause[];
+  readonly prediction: string;
   readonly wrapUp: WrapUpReason | null;
   readonly usage: Usage;
   readonly turns: number;
@@ -190,7 +190,7 @@ const nudge =
 
 /** Runs the loop for one task until it ends, and returns how it ended. */
 export async function investigate(options: LoopOptions): Promise<Outcome> {
-  const { client, prompt, task, shell, settings, limits, log } = options;
+  const { client, prompt, shell, settings, limits, log } = options;
   const now = options.now ?? Date.now;
   const messages: Anthropic.MessageParam[] = [];
   let phase: Phase = { kind: "investigating", nudged: false };
@@ -199,7 +199,7 @@ export async function investigate(options: LoopOptions): Promise<Outcome> {
   let steps = 0;
   let reflectionSteps = 0;
   let turns = 0;
-  let partial: readonly Cause[] = [];
+  let partial: string | undefined;
 
   const send = (results: Anthropic.ToolResultBlockParam[], text?: string) => {
     if (text !== undefined) log({ type: "user", text });
@@ -212,12 +212,13 @@ export async function investigate(options: LoopOptions): Promise<Outcome> {
     responsesLeft: wrapUpResponses,
   });
   const end = (stopCause: StopCause, extra: Partial<Outcome> = {}): Outcome => {
-    const causes = extra.causes ?? partial;
+    const prediction = extra.prediction ?? partial;
     return {
       stopCause,
       wrapUp: phase.kind === "wrapping-up" ? phase.reason : null,
-      answer: stopCause === "submitted" ? "submitted" : causes.length > 0 ? "partial" : "none",
-      causes,
+      answer:
+        stopCause === "submitted" ? "submitted" : prediction !== undefined ? "partial" : "none",
+      prediction,
       steps,
       turns,
       usage,
@@ -234,7 +235,7 @@ export async function investigate(options: LoopOptions): Promise<Outcome> {
     stopCause: "submitted",
     wrapUp: reflecting.wrapUp,
     answer: "submitted",
-    causes: reflecting.causes,
+    prediction: reflecting.prediction,
     steps,
     turns,
     usage,
@@ -393,7 +394,7 @@ export async function investigate(options: LoopOptions): Promise<Outcome> {
       const reason = limitReached();
       if (reason !== undefined) phase = wrapUp(reason);
     }
-    let submitted: readonly Cause[] | undefined;
+    let submitted: string | undefined;
     for (const call of calls) {
       const started = now();
       let step: number | null = null;
@@ -402,16 +403,18 @@ export async function investigate(options: LoopOptions): Promise<Outcome> {
         result = { output: "Not run: your answer is already recorded.", isError: true };
       } else if (call.name === submitAnswer) {
         step = ++steps;
-        const reading = readAnswer(call.input, task);
+        const reading = prompt.readAnswer(call.input);
         if (reading.valid) {
           const accepted = { output: "Accepted.", isError: false };
           log(toolEvent(call, "investigation", step, accepted, started, now()));
-          if (limits.maxReflectionSteps === 0) return end("submitted", { causes: reading.causes });
-          submitted = reading.causes;
+          if (limits.maxReflectionSteps === 0) {
+            return end("submitted", { prediction: reading.prediction });
+          }
+          submitted = reading.prediction;
           answer(call, accepted);
           continue;
         }
-        if (reading.partial.length > 0) partial = reading.partial;
+        if (reading.partial !== undefined) partial = reading.partial;
         result = {
           output: `Your answer was not accepted:\n${reading.problems.map((problem) => `- ${problem}`).join("\n")}\nCall submit_answer again with a corrected answer.`,
           isError: true,
@@ -435,7 +438,7 @@ export async function investigate(options: LoopOptions): Promise<Outcome> {
     if (submitted !== undefined) {
       const scoringPoints = await options.onAnswer?.(submitted);
       answered = {
-        causes: submitted,
+        prediction: submitted,
         wrapUp: phase.kind === "wrapping-up" ? phase.reason : null,
         usage,
         turns,

@@ -1,6 +1,8 @@
 /**
- * The agent's prompt for a task: the system prompt, the tools, the first user
- * message, and the message that starts the reflection.
+ * The agent's prompt for an OpenRCA task: the system prompt, the tools, the
+ * first user message, and the message that starts the reflection, with how the
+ * agent reads the answer and the feedback. The sections that do not depend on
+ * the benchmark are exported for the RCAEval prompt in `rcaeval.ts`.
  *
  * The domain knowledge in the system prompt is RCA-Agent's, from
  * `background.json`, which `scripts/extract-background.ts` writes from
@@ -18,8 +20,8 @@
  */
 import { createHash } from "node:crypto";
 import type Anthropic from "@anthropic-ai/sdk";
-import { submitAnswerTool } from "./answer.ts";
-import type { Candidates, Task } from "./task.ts";
+import { readSubmission, submitAnswerTool } from "./answer.ts";
+import { isRecord, type Candidates, type OpenRcaTask } from "./task.ts";
 
 /**
  * RCA-Agent's domain knowledge for one scenario. `schema` describes the
@@ -63,12 +65,33 @@ export type LibraryView = {
   readonly frozen: boolean;
 };
 
-/** The parts of a request that stay the same for a whole task. */
+/**
+ * The input of a `submit_answer` call, read: the `prediction` that
+ * `/out/prediction.json` holds, or the `problems` that reject it, with the
+ * prediction of its valid part, if it has one.
+ */
+export type Submission =
+  | { readonly valid: true; readonly prediction: string }
+  | {
+      readonly valid: false;
+      readonly problems: readonly string[];
+      readonly partial: string | undefined;
+    };
+
+/**
+ * The parts of a request that stay the same for a whole task, and how the
+ * agent reads what comes back. `readAnswer` reads the input of a
+ * `submit_answer` call. `readFeedback` reads the runner's feedback on the task,
+ * the JSON in `/feedback/feedback.json`, as the text that `reflection` quotes,
+ * or undefined if it holds none.
+ */
 export type Prompt = {
   readonly system: string;
   readonly tools: readonly Anthropic.Messages.ToolUnion[];
   readonly instruction: string;
-  readonly reflection: (scoringPoints: string | undefined) => string;
+  readonly reflection: (feedback: string | undefined) => string;
+  readonly readAnswer: (input: unknown) => Submission;
+  readonly readFeedback: (value: unknown) => string | undefined;
   readonly sha256: string;
 };
 
@@ -78,15 +101,16 @@ export const bash = "bash";
 const placeholder = "{cand}";
 
 /**
- * Builds the prompt for `task`. With candidates equal to RCA-Agent's, the
- * system prompt lists them as RCA-Agent's prompt does. With other candidates,
- * it lists those, and without candidates it lists none. The first message
- * ends with the library's description.
+ * Builds the prompt for the OpenRCA `task`. With candidates equal to
+ * RCA-Agent's, the system prompt lists them as RCA-Agent's prompt does. With
+ * other candidates, it lists those, and without candidates it lists none. The
+ * first message ends with the library's description. The feedback is the
+ * task's scoring points, `{"scoringPoints": <text>}`.
  *
  * @throws Error if `background` has no scenario named like the task's.
  */
 export function buildPrompt(
-  task: Task,
+  task: OpenRcaTask,
   background: Background,
   limits: Limits,
   library: LibraryView,
@@ -100,22 +124,55 @@ export function buildPrompt(
       : scenario.schema.replace(placeholder, cand);
   const system = [
     intro,
-    environment(limits),
-    skills(library, limits),
+    environmentSection(limits, csvTelemetry),
+    librarySection(library, limits),
     "There is some domain knowledge for you:",
     domain,
     background.rules,
     answer(task.candidates !== undefined),
   ].join("\n\n");
-  const tools = [{ type: "bash_20250124", name: bash } as const, submitAnswerTool(task.candidates)];
-  const instruction = `The issue you are going to solve is:\n\n${task.instruction}\n\n${library.description}\n\nSolve the issue step-by-step.`;
+  const tools = [bashTool, submitAnswerTool(task.candidates)];
   const reflection = (scoringPoints: string | undefined) =>
     reflectionMessage(library.dir, limits, scoringPoints);
-  const reflections = library.frozen ? [] : [reflection(undefined), reflection("{scoring points}")];
-  const sha256 = createHash("sha256")
-    .update(JSON.stringify({ system, tools, reflections }))
-    .digest("hex");
-  return { system, tools, instruction, reflection, sha256 };
+  return {
+    system,
+    tools,
+    instruction: firstMessage(task.instruction, library),
+    reflection,
+    readAnswer: (input) => readSubmission(input, task),
+    readFeedback: scoringPointsOf,
+    sha256: promptSha256(
+      system,
+      tools,
+      library.frozen ? [] : [reflection(undefined), reflection("{scoring points}")],
+    ),
+  };
+}
+
+/** The bash tool, which runs commands in the container's shell. */
+export const bashTool = { type: "bash_20250124", name: bash } as const;
+
+/** The first user message: the issue, and the library's description. */
+export function firstMessage(instruction: string, library: LibraryView): string {
+  return `The issue you are going to solve is:\n\n${instruction}\n\n${library.description}\n\nSolve the issue step-by-step.`;
+}
+
+/**
+ * The SHA-256 of the parts of a prompt that are the same for every task of a
+ * scenario: the system prompt, the tools, and the reflection messages, with a
+ * placeholder for the feedback.
+ */
+export function promptSha256(
+  system: string,
+  tools: readonly Anthropic.Messages.ToolUnion[],
+  reflections: readonly string[],
+): string {
+  return createHash("sha256").update(JSON.stringify({ system, tools, reflections })).digest("hex");
+}
+
+function scoringPointsOf(feedback: unknown): string | undefined {
+  const points = isRecord(feedback) ? feedback.scoringPoints : undefined;
+  return typeof points === "string" && points.trim() !== "" ? points : undefined;
 }
 
 function candidatesSection(
@@ -137,19 +194,28 @@ function sameCandidates(a: Candidates, b: Candidates): boolean {
 const intro =
   "You are a DevOps assistant for failure diagnosis. To solve the given issue, you analyze the telemetry files of the target system by running commands with the bash tool, and you approximate the answer step-by-step from the results. When you have found the root causes, you report them with the submit_answer tool.";
 
-function environment(limits: Limits): string {
+const csvTelemetry =
+  'Some telemetry files are larger than 1 GB, more than fits in your memory. Query large CSV files with DuckDB, which streams them from disk, and load only the rows or aggregates that you need into pandas. For example: `python3 -c "import duckdb; duckdb.sql(\\"SELECT cmdb_id, count(*) FROM read_csv(\'/data/<date>/metric/<file>.csv\') GROUP BY cmdb_id\\").show()"`. DuckDB sets its memory limit and its threads from the container\'s limits, and it spills to `.tmp/` in the working directory, so run it from `/tmp/`.';
+
+/**
+ * The environment section of the system prompt: the container, the shell, and
+ * the limits. `telemetry` is the item that says how to read the benchmark's
+ * telemetry files.
+ */
+export function environmentSection(limits: Limits, telemetry: string): string {
   return `## YOUR ENVIRONMENT
 
 - The bash tool runs commands in a Linux container without network access. The bash session keeps its working directory, variables, and files between calls. Each \`python3\` call is a new process, so Python variables do not persist: save results that you want to reuse to files in \`/tmp/\`.
 - The telemetry directory is \`/data/\`, which is read-only. \`/tmp/\` is writable, and the bash session starts there. Files in \`/tmp/\` count toward your memory limit.
 - Python 3 is installed with pandas, pytz, and DuckDB.
-- Some telemetry files are larger than 1 GB, more than fits in your memory. Query large CSV files with DuckDB, which streams them from disk, and load only the rows or aggregates that you need into pandas. For example: \`python3 -c "import duckdb; duckdb.sql(\\"SELECT cmdb_id, count(*) FROM read_csv('/data/<date>/metric/<file>.csv') GROUP BY cmdb_id\\").show()"\`. DuckDB sets its memory limit and its threads from the container's limits, and it spills to \`.tmp/\` in the working directory, so run it from \`/tmp/\`.
+- ${telemetry}
 - A command that runs longer than ${limits.commandTimeoutSeconds} seconds is stopped, and the bash session restarts: its working directory and variables are lost, but files remain.
 - Output longer than ${limits.outputChars} characters is cut in the middle, so print only what you need.
 - You can make at most ${limits.maxSteps} tool calls. After the last one, you can only submit your answer.`;
 }
 
-function skills({ dir, frozen }: LibraryView, limits: Limits): string {
+/** The section of the system prompt that describes the skill library and how to use it. */
+export function librarySection({ dir, frozen }: LibraryView, limits: Limits): string {
   const use = [
     `- Before you write analysis code, check whether a skill already does the job. If one does, run it, for example \`python3 ${dir}/<name>.py <arguments>\`, and do not write the same code again.`,
     "- A skill can be wrong or incomplete. Check its output as you would check your own code, and do not let a skill's output stand in for evidence that you have not looked at.",
@@ -178,7 +244,7 @@ function reflectionMessage(dir: string, limits: Limits, scoringPoints: string | 
     "- Save each repeated step as a script that takes its inputs as arguments, such as the date, the time window, and the component. Never fix this issue's values in the code.",
     "- A skill holds a method, not a finding. Do not record this issue's answer, its time window, or what you concluded about a component.",
     "- Improve a skill that exists before you add one that overlaps it.",
-    `- Keep \`${dir}/README.md\` current and under 6,000 characters, with one short entry per skill: its file, what it does, and how to call it. The first message of the next issue shows only its first 8,000 characters.`,
+    readmeRule(dir),
   ];
   const end = `You can make at most ${limits.maxReflectionSteps} more tool calls. When you are done, end your turn without calling a tool.`;
   if (scoringPoints === undefined) {
@@ -210,6 +276,11 @@ function reflectionMessage(dir: string, limits: Limits, scoringPoints: string | 
     ].join("\n"),
     end,
   ].join("\n\n");
+}
+
+/** The reflection's rule for the library's index, `README.md` in `dir`. */
+export function readmeRule(dir: string): string {
+  return `- Keep \`${dir}/README.md\` current and under 6,000 characters, with one short entry per skill: its file, what it does, and how to call it. The first message of the next issue shows only its first 8,000 characters.`;
 }
 
 function answer(withCandidates: boolean): string {
