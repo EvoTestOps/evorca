@@ -9,7 +9,7 @@ RCAEval benchmark support for evorca. It downloads the RE2 cases of [RCAEval](ht
 - One task per case, with what `rcaeval-agent export` gives an agent: the inject time, the standard window, the telemetry files, and the candidate services.
 - Parsing an agent's ranking, and writing the predictions file that `rcaeval-agent evaluate` reads.
 - Scoring a predictions file with `rcaeval-agent evaluate` from RCAEval 1.12.3, in the Python environment locked in `evaluator/uv.lock`. The scores are AC@1, AC@3, AC@5, and Avg@5 at the service level, over all cases and for each fault.
-- The answer key, with the split group of each case.
+- The answer key, with the split group of each case, and a fixed train, validation, and test split that keeps each group in one part.
 
 ## Non-goals
 
@@ -43,6 +43,7 @@ RCAEval benchmark support for evorca. It downloads the RE2 cases of [RCAEval](ht
 `src/scoring/index.ts` is the entry for a scorer. An agent runner never imports it.
 
 - `answerKey(scenario)` returns one `Answer` for each case, in case id order: the `service` and `fault` of the injection, its `repetition` from 1, and the case's split `group`. `faults` lists the six `Fault` values.
+- `splitOf(task)` returns the `Split` of a task, `train`, `validation`, or `test`, from the service and fault of its answer. It takes any object with the task's `scenario` and `case`, and throws on a case that the scenario does not have. `splits` lists the parts in that order. See [Split the cases](#split-the-cases).
 - `scoreWithOfficialEvaluator({ predictionsPath, scenario, dataDir, cacheDir, cases })` scores a predictions file against the cases in `cases`, or against every case of the scenario without `cases`, and returns a `Score`: the number of cases with a prediction, the `Accuracy` over the scored cases and for each fault that they have, and the rank of the root cause service in each case.
 - `pinnedInputs` holds the dataset and its revision, for a report that names the data behind its scores.
 
@@ -149,6 +150,26 @@ To score only some cases, such as those of a pilot, pass their ids as `cases`. T
 
 AC@k is the share of cases whose root cause service is among the first k services of the ranking. The evaluator trims and lower-cases each name, and it reads `cartservice_cpu` as `cartservice`. Avg@5 is the mean of AC@1 to AC@5. When the `re2-ob` data is in `data/benchmarks/rcaeval/`, `src/data.test.ts` checks that a ranking with the answer first scores an AC@1 of 1 and that the same ranking reversed scores 0.
 
-## Split by group
+## Split the cases
 
-The three repetitions of a service and fault are near duplicates: the same injection into the same service, recorded three times. Any split of the cases, such as into a training set and a test set, must group them by `group` from `answerKey`, such as `checkoutservice_cpu`, so that all three repetitions land on the same side. A split by case puts copies of one answer on both sides.
+A method that learns from cases cannot be scored on the cases it learned from, so every scenario has a fixed train, validation, and test split, and every method is reported on its test part. The three repetitions of a service and fault are near duplicates: the same injection into the same service, recorded three times. So the split goes by `group` from `answerKey`, such as `checkoutservice_cpu`, and all three repetitions land in the same part. A split by case would put copies of one answer in two parts.
+
+Each scenario has one group for each of its five services and six faults. Within each fault, one group is in validation, two groups are in train for `cpu`, `disk`, and `delay`, and one for `mem`, `socket`, and `loss`, and the rest are in test. The services take the parts in name order, and the start moves two services on from one fault to the next, so every service has three groups in test and one or two in each of the other parts. The split depends on the answer key only, never on a case id or on the order of the tasks.
+
+| Part       | Cases per scenario | Cases per fault | All scenarios |
+| ---------- | -----------------: | --------------: | ------------: |
+| train      |                 27 |          3 or 6 |            81 |
+| validation |                 18 |               3 |            54 |
+| test       |                 45 |          6 or 9 |           135 |
+
+Validation holds one group of every fault, so it is 20% of a scenario rather than the 13% of OpenRCA's split. To pick the test tasks of a scenario:
+
+```ts
+import { readTasks } from "@evorca/rcaeval";
+import { splitOf } from "@evorca/rcaeval/scoring";
+
+const tasks = await readTasks("re2-ob", "data/benchmarks/rcaeval");
+const test = tasks.filter((task) => splitOf(task) === "test");
+```
+
+`splitOf` reads the answer key, so it lives in the scoring entry. No agent sees a task's part, and the case id stays opaque.
