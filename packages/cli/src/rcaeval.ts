@@ -10,6 +10,9 @@
  * The evaluator gives the fault of each case, and its own totals over the
  * run's cases and over each fault are the run's summary.
  *
+ * A task's part of the split is the one that `splitOf` of
+ * `@evorca/rcaeval/scoring` gives its case, and a method maximizes Avg@5.
+ *
  * @module
  */
 import { existsSync } from "node:fs";
@@ -30,6 +33,7 @@ import {
   faults,
   pinnedInputs,
   scoreWithOfficialEvaluator,
+  splitOf,
   type Score,
 } from "@evorca/rcaeval/scoring";
 import type { Accuracy, Benchmark, FetchRequest, FileProgress } from "./benchmarks.js";
@@ -107,6 +111,15 @@ export const rcaeval: Benchmark = {
         total: accuracyOf(score.total),
       },
     };
+  },
+  split: {
+    partOf({ scenario, label }) {
+      const name = nameOf(scenario);
+      const id = casesOf(name).find((candidate) => candidate === label);
+      if (id === undefined) throw new Error(`${scenario} has no case ${label}.`);
+      return splitOf({ scenario: name, case: id });
+    },
+    metric: "Avg@5",
   },
 };
 

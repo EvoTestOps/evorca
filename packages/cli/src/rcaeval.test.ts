@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { answerKey, faults, scoreWithOfficialEvaluator } from "@evorca/rcaeval/scoring";
+import { answerKey, faults, scoreWithOfficialEvaluator, splitOf } from "@evorca/rcaeval/scoring";
 import { describe, expect, it, onTestFinished } from "vitest";
 import type { Task } from "./benchmarks.js";
 import { rcaeval } from "./rcaeval.js";
@@ -18,6 +18,43 @@ describe("rcaeval", () => {
     );
 
     await expect(fetched).rejects.toThrow("RE2-OB.zip is not an RCAEval archive.");
+  });
+});
+
+describe("rcaeval's split", () => {
+  function task(scenario: string, label: string): Task {
+    return {
+      scenario,
+      row: 0,
+      label,
+      group: undefined,
+      instruction: "",
+      brief: {},
+      candidates: undefined,
+      telemetry: "/data",
+    };
+  }
+
+  it("puts a task in the part of its case", () => {
+    for (const scenario of ["re2-ob", "re2-ss", "re2-tt"] as const) {
+      const counts = { train: 0, validation: 0, test: 0 };
+      for (const answer of answerKey(scenario)) {
+        const part = rcaeval.split?.partOf(task(scenario, answer.case));
+        expect(part).toBe(splitOf({ scenario, case: answer.case }));
+        if (part !== undefined) counts[part] += 1;
+      }
+      expect(counts).toEqual({ train: 27, validation: 18, test: 45 });
+    }
+  });
+
+  it("refuses a task that is not a case of its scenario", () => {
+    expect(() => rcaeval.split?.partOf(task("re2-ob", "re2-ob-00000000"))).toThrow(
+      "re2-ob has no case re2-ob-00000000.",
+    );
+  });
+
+  it("maximizes one of the benchmark's metrics", () => {
+    expect(Object.keys(rcaeval.metrics)).toContain(rcaeval.split?.metric);
   });
 });
 
