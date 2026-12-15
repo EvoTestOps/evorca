@@ -7,8 +7,8 @@
  *
  * A benchmark scores each task with a value from 0 to 1 for each of its
  * metrics. A {@link Summary} holds the mean of each metric over each group of
- * tasks and over all tasks, and `scores.json`, the reports, and the views
- * show it.
+ * tasks and over all tasks, unless the benchmark's scorer gives its own, and
+ * `scores.json`, the reports, and the views show it.
  *
  * @module
  */
@@ -73,12 +73,23 @@ export type ScoreRequest = {
 
 /**
  * The score of the task on `row`: the value of each metric, and `entry`, which
- * `scores.json` lists for the task.
+ * `scores.json` lists for the task. `group` is the task's group if the scorer
+ * knows it and the task does not, as when the group comes from the answer.
  */
 export type TaskScore = {
   readonly row: number;
   readonly metrics: Readonly<Record<string, number>>;
   readonly entry: unknown;
+  readonly group?: string;
+};
+
+/**
+ * The scores of a run: the score of each of its rows, in row order, and the
+ * scorer's own `summary` of them, if it has one.
+ */
+export type Scores = {
+  readonly tasks: readonly TaskScore[];
+  readonly summary?: Summary;
 };
 
 /** The number of `tasks` in a set, and the mean of each metric over them. */
@@ -91,7 +102,9 @@ export type Summary = Readonly<Record<string, Accuracy>> & { readonly total: Acc
  * A benchmark. `name` is what `--benchmark` takes, and it names the folders of
  * the benchmark's data and runs. `scenarios` lists the scenarios in the order
  * that the commands and the picker use. `groups` gives the group of tasks that
- * each key of the picker chooses, in the order that a summary lists them.
+ * each key of the picker chooses, in the order that a summary lists them. A
+ * benchmark whose groups come from its answers leaves the group of each task
+ * undefined, so its keys choose no task, and its scorer gives the groups.
  * `metrics` gives the title of each metric. `labelField` is the field of a
  * task's record in `run.json` that holds the task's label. `pinnedInputs` is
  * what `run.json` records of the pinned data and scorer.
@@ -104,8 +117,8 @@ export type Summary = Readonly<Record<string, Accuracy>> & { readonly total: Acc
  * `readTasks` returns the tasks of a scenario in row order, or undefined while
  * they are not on disk. `isPrediction` says whether the text of
  * `/out/prediction.json` is a prediction. `score` scores the predictions of a
- * run and returns the score of each of its rows, in row order. A task without
- * a prediction scores as an empty answer.
+ * run and returns its {@link Scores}. A task without a prediction scores as an
+ * empty answer.
  */
 export type Benchmark = {
   readonly name: string;
@@ -125,7 +138,7 @@ export type Benchmark = {
   };
   readonly readTasks: (scenario: string, dataDir: string) => Promise<readonly Task[] | undefined>;
   readonly isPrediction: (text: string) => boolean;
-  readonly score: (request: ScoreRequest) => Promise<readonly TaskScore[]>;
+  readonly score: (request: ScoreRequest) => Promise<Scores>;
 };
 
 /** Whether the telemetry of every task of `tasks` is on disk, and false for no tasks. */

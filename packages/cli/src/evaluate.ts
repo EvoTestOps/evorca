@@ -517,8 +517,8 @@ type Grouped = TaskScore & { readonly group: string | undefined };
 /**
  * Runs the tasks of one scenario that `tasksToRun` picks, rewrites `run.json`
  * after each, then scores the run and sets `endedAt`. It returns the scores of
- * the run's rows, each with the group of its task, or undefined if the
- * session's signal aborts.
+ * the run's rows, each with the group that its task or the scorer gives, or
+ * undefined if the session's signal aborts.
  */
 async function evaluateScenario(
   { scenario, selected, runDir, record }: ScenarioPlan,
@@ -576,11 +576,12 @@ async function evaluateScenario(
   const rows = selected.map((task) => task.row);
   const request = { scenario, rows, predictions, runDir, dataDir, cacheDir };
   const groups = new Map(selected.map((task) => [task.row, task.group]));
-  const scores = (await benchmark.score(request)).map((score) => ({
+  const scored = await benchmark.score(request);
+  const scores = scored.tasks.map((score) => ({
     ...score,
-    group: groups.get(score.row),
+    group: score.group ?? groups.get(score.row),
   }));
-  const summary = summarize(benchmark, scores);
+  const summary = scored.summary ?? summarize(benchmark, scores);
   const entries = scores.map((score) => score.entry);
   await writeFile(join(runDir, "scores.json"), json({ summary, scores: entries }));
   await save(new Date().toISOString());

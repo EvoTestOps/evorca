@@ -78,13 +78,15 @@ export const openrca: Benchmark = {
       dataDir,
       cacheDir,
     });
-    return scores
-      .filter((score) => rows.includes(score.row))
-      .map((entry) => ({
-        row: entry.row,
-        metrics: { strict: entry.score === 1 ? 1 : 0, partial: entry.score },
-        entry,
-      }));
+    return {
+      tasks: scores
+        .filter((score) => rows.includes(score.row))
+        .map((entry) => ({
+          row: entry.row,
+          metrics: { strict: entry.score === 1 ? 1 : 0, partial: entry.score },
+          entry,
+        })),
+    };
   },
 };
 
