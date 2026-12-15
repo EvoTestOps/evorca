@@ -23,13 +23,18 @@ export type MockAnthropic = {
 /**
  * What the text of the last user message asks the mock for, as JSON: the
  * `usage` of its answer, an error `status` with an error `type`, and a
- * `delayMs` before it answers. Any other text gets 10 input and 5 output tokens.
+ * `delayMs` before it answers. With `times`, only the first `times` requests
+ * with the same body get the error, and the later ones the answer.
+ * `retryAfterMs` sets the `retry-after-ms` header of the error. Any other text
+ * gets 10 input and 5 output tokens.
  */
 export type MockAsk = {
   readonly usage?: Record<string, unknown>;
   readonly status?: number;
   readonly type?: string;
   readonly delayMs?: number;
+  readonly times?: number;
+  readonly retryAfterMs?: number;
 };
 
 /**
@@ -39,16 +44,21 @@ export type MockAsk = {
  */
 export async function startMockAnthropic(port = 0): Promise<MockAnthropic> {
   const requests: MockRequest[] = [];
+  const seen = new Map<string, number>();
   let count = 0;
   const server = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const chunk of req) if (Buffer.isBuffer(chunk)) chunks.push(chunk);
-    const body: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8") || "null");
+    const text = Buffer.concat(chunks).toString("utf8");
+    const body: unknown = JSON.parse(text || "null");
     requests.push({ headers: req.headers, body });
     const ask = askOf(body);
     if (ask.delayMs !== undefined) await sleep(ask.delayMs);
     const id = `req_mock_${(count += 1)}`;
-    const status = ask.status ?? 200;
+    const earlier = seen.get(text) ?? 0;
+    seen.set(text, earlier + 1);
+    const failing = ask.times === undefined || earlier < ask.times;
+    const status = (failing ? ask.status : undefined) ?? 200;
     const answer =
       status === 200
         ? {
@@ -66,7 +76,11 @@ export async function startMockAnthropic(port = 0): Promise<MockAnthropic> {
             error: { type: ask.type ?? "api_error", message: "mock error" },
             request_id: id,
           };
-    res.writeHead(status, { "content-type": "application/json", "request-id": id });
+    const retryAfter =
+      status !== 200 && ask.retryAfterMs !== undefined
+        ? { "retry-after-ms": String(ask.retryAfterMs) }
+        : {};
+    res.writeHead(status, { "content-type": "application/json", "request-id": id, ...retryAfter });
     res.end(JSON.stringify(answer));
   });
   await new Promise<void>((resolve, reject) => {
@@ -107,5 +121,7 @@ function askOf(body: unknown): MockAsk {
     status: number(ask.status),
     type: typeof ask.type === "string" ? ask.type : undefined,
     delayMs: number(ask.delayMs),
+    times: number(ask.times),
+    retryAfterMs: number(ask.retryAfterMs),
   };
 }

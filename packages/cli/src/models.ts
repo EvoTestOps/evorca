@@ -61,13 +61,15 @@ export type Tokens = {
 /**
  * The model usage of a task or a run. `requests` counts the requests that the
  * proxy forwarded, and `upstreamErrors` the forwarded requests that did not
- * succeed. `deniedRequests` counts the requests that the proxy refused, and
+ * succeed. `retries` counts the forwarded requests that repeated one that
+ * failed. `deniedRequests` counts the requests that the proxy refused, and
  * `budgetExhausted` says whether one of them was for a spent budget.
  * `modelSeconds` adds up the time that forwarded requests took.
  */
 export type ModelUsage = Tokens & {
   readonly requests: number;
   readonly upstreamErrors: number;
+  readonly retries: number;
   readonly deniedRequests: number;
   readonly budgetExhausted: boolean;
   readonly modelSeconds: number;
@@ -80,7 +82,9 @@ export const budgetExhaustedError = "evorca_budget_exhausted";
 /**
  * One line of a task's `requests.jsonl`: a request that the proxy denied with
  * an error type, or one that it forwarded, with the upstream status, its
- * request ID, its error type, and its tokens when it succeeded.
+ * request ID, its error type, and its tokens when it succeeded. `retry` is the
+ * number of the retry, from 1, for a request that the proxy forwarded again
+ * after the one before it failed.
  */
 export type RequestEntry =
   | {
@@ -98,6 +102,7 @@ export type RequestEntry =
       readonly error: string | null;
       readonly tokens: Tokens | null;
       readonly costUsd: number;
+      readonly retry?: number;
     };
 
 const noTokens: Tokens = {
@@ -113,6 +118,7 @@ export const noUsage: ModelUsage = {
   ...noTokens,
   requests: 0,
   upstreamErrors: 0,
+  retries: 0,
   deniedRequests: 0,
   budgetExhausted: false,
   modelSeconds: 0,
@@ -168,6 +174,7 @@ export function addEntry(usage: ModelUsage, entry: RequestEntry, prices: Prices)
     ...tokens,
     requests: usage.requests + 1,
     upstreamErrors: usage.upstreamErrors + (entry.error === null ? 0 : 1),
+    retries: usage.retries + (entry.retry === undefined ? 0 : 1),
     modelSeconds: milli(usage.modelSeconds + entry.seconds),
     costUsd: costUsd(tokens, prices),
   };
@@ -180,6 +187,8 @@ export function addUsage(a: ModelUsage, b: ModelUsage, prices: Prices): ModelUsa
     ...tokens,
     requests: a.requests + b.requests,
     upstreamErrors: a.upstreamErrors + b.upstreamErrors,
+    // A run.json from before the proxy retried has no `retries`.
+    retries: count(a.retries) + count(b.retries),
     deniedRequests: a.deniedRequests + b.deniedRequests,
     budgetExhausted: a.budgetExhausted || b.budgetExhausted,
     modelSeconds: milli(a.modelSeconds + b.modelSeconds),

@@ -4,8 +4,9 @@
  * `POST /v1/messages` without streaming, to the Anthropic API. Each task gets
  * its own token. The proxy maps the token to the task and sends the real API
  * key upstream instead, so no container ever holds the key. It denies a request
- * that breaks the contract or that a spent budget forbids, and it appends each
- * request of a task to the task's `requests.jsonl`.
+ * that breaks the contract or that a spent budget forbids, retries a request
+ * that the API turns away for the moment, and it appends each request of a
+ * task to the task's `requests.jsonl`.
  *
  * @module
  */
@@ -19,6 +20,7 @@ import {
   type ServerResponse,
 } from "node:http";
 import { request as httpsRequest } from "node:https";
+import { setTimeout as sleep } from "node:timers/promises";
 import {
   addEntry,
   budgetExhaustedError,
@@ -37,6 +39,7 @@ import {
 /**
  * What the proxy forwards to and how much it lets the run spend. `spent` is the
  * usage of the run before this session, which counts toward `budgetUsd`.
+ * `retry` is `defaultRetry` unless given.
  */
 export type ProxyOptions = {
   readonly upstreamUrl: string;
@@ -45,7 +48,24 @@ export type ProxyOptions = {
   readonly effort: Effort;
   readonly budgetUsd: number;
   readonly spent: ModelUsage;
+  readonly retry?: RetryPolicy;
 };
+
+/**
+ * How the proxy retries a request that the API answers with 429, 500, 502,
+ * 503, or 529, or that cannot reach the API: at most `retries` times. Before
+ * retry `n`, counted from 0, it waits as long as the API's `retry-after-ms` or
+ * `retry-after` asks, or else `baseDelayMs * 2^n` less up to a quarter, and
+ * never longer than `maxDelayMs`.
+ */
+export type RetryPolicy = {
+  readonly retries: number;
+  readonly baseDelayMs: number;
+  readonly maxDelayMs: number;
+};
+
+/** Four retries, waiting about 1, 2, 4, and 8 seconds unless the API asks for longer. */
+export const defaultRetry: RetryPolicy = { retries: 4, baseDelayMs: 1000, maxDelayMs: 60_000 };
 
 /** A running model proxy. */
 export type ModelProxy = {
@@ -74,7 +94,7 @@ type Task = {
   readonly budgetUsd: number;
   readonly logPath: string;
   usage: ModelUsage;
-  open: boolean;
+  readonly closed: AbortController;
   readonly inFlight: Set<Promise<void>>;
   turn: Promise<void>;
   logging: Promise<void>;
@@ -89,6 +109,9 @@ type Denial = {
 };
 
 type Upstream = { status: number; headers: Record<string, string>; body: Buffer };
+
+/** What one attempt to forward a request got: the API's answer, or no answer in time or at all. */
+type Attempt = Upstream | "timeout" | "unreachable";
 
 class UpstreamTimeout extends Error {}
 
@@ -105,6 +128,7 @@ const forwardedResponseHeaders = [
   "x-should-retry",
 ];
 const clientTools = /^(bash|text_editor|memory)_\d+$/;
+const retryStatuses: ReadonlySet<number> = new Set([429, 500, 502, 503, 529]);
 
 const bodyRules: readonly ((
   body: Record<string, unknown>,
@@ -150,6 +174,7 @@ const bodyRules: readonly ((
  */
 export async function startModelProxy(options: ProxyOptions): Promise<ModelProxy> {
   const prices: Prices = models[options.model].usdPerMTok;
+  const backoff = options.retry ?? defaultRetry;
   const tasks = new Map<string, Task>();
   let runUsage = options.spent;
 
@@ -177,7 +202,7 @@ export async function startModelProxy(options: ProxyOptions): Promise<ModelProxy
     res.on("error", () => {});
     const token = tokenOf(req.headers);
     const task = token === undefined ? undefined : tasks.get(token);
-    if (task === undefined || !task.open) {
+    if (task === undefined || task.closed.signal.aborted) {
       req.resume();
       reply(res, {
         status: 401,
@@ -249,14 +274,32 @@ export async function startModelProxy(options: ProxyOptions): Promise<ModelProxy
     headers: IncomingHttpHeaders,
     body: Buffer,
   ) => {
-    const spent = budgetDenial(task);
-    if (spent !== undefined) return deny(res, task, spent);
+    for (let attempt = 0; ; attempt += 1) {
+      const spent = budgetDenial(task);
+      if (spent !== undefined) return deny(res, task, spent);
+      const upstream = await sendOnce(task, headers, body, attempt);
+      const delayMs =
+        attempt < backoff.retries ? retryDelayMs(upstream, attempt, backoff) : undefined;
+      const retrying =
+        delayMs !== undefined &&
+        (await sleep(delayMs, true, { signal: task.closed.signal }).catch(() => false));
+      if (!retrying) return answer(res, upstream);
+    }
+  };
+
+  const sendOnce = async (
+    task: Task,
+    headers: IncomingHttpHeaders,
+    body: Buffer,
+    attempt: number,
+  ): Promise<Attempt> => {
     const started = performance.now();
     const at = new Date().toISOString();
     const upstream = await forward(options, headers, body).catch((error: unknown) =>
-      error instanceof UpstreamTimeout ? "timeout" : "unreachable",
+      error instanceof UpstreamTimeout ? ("timeout" as const) : ("unreachable" as const),
     );
     const seconds = Math.round(performance.now() - started) / 1000;
+    const retried = attempt === 0 ? {} : { retry: attempt };
     if (typeof upstream === "string") {
       const timedOut = upstream === "timeout";
       record(task, {
@@ -268,22 +311,9 @@ export async function startModelProxy(options: ProxyOptions): Promise<ModelProxy
         error: timedOut ? "upstream_timeout" : "upstream_unreachable",
         tokens: null,
         costUsd: 0,
+        ...retried,
       });
-      return reply(
-        res,
-        timedOut
-          ? {
-              status: 504,
-              type: "timeout_error",
-              message: `The Anthropic API did not answer within ${upstreamTimeoutMs / 60_000} minutes. Ask for fewer max_tokens.`,
-              retry: false,
-            }
-          : {
-              status: 502,
-              type: "api_error",
-              message: "The model proxy could not reach the Anthropic API.",
-            },
-      );
+      return upstream;
     }
     const parsed = parseJson(upstream.body.toString("utf8"));
     const succeeded = upstream.status === 200;
@@ -302,7 +332,30 @@ export async function startModelProxy(options: ProxyOptions): Promise<ModelProxy
       error,
       tokens,
       costUsd: tokens === null ? 0 : costUsd(tokens, prices),
+      ...retried,
     });
+    return upstream;
+  };
+
+  const answer = (res: ServerResponse, upstream: Attempt) => {
+    if (typeof upstream === "string") {
+      const timedOut = upstream === "timeout";
+      return reply(
+        res,
+        timedOut
+          ? {
+              status: 504,
+              type: "timeout_error",
+              message: `The Anthropic API did not answer within ${upstreamTimeoutMs / 60_000} minutes. Ask for fewer max_tokens.`,
+              retry: false,
+            }
+          : {
+              status: 502,
+              type: "api_error",
+              message: "The model proxy could not reach the Anthropic API.",
+            },
+      );
+    }
     res.writeHead(upstream.status, { ...upstream.headers, "content-length": upstream.body.length });
     res.end(upstream.body);
   };
@@ -321,7 +374,7 @@ export async function startModelProxy(options: ProxyOptions): Promise<ModelProxy
         budgetUsd,
         logPath,
         usage: noUsage,
-        open: true,
+        closed: new AbortController(),
         inFlight: new Set(),
         turn: Promise.resolve(),
         logging: Promise.resolve(),
@@ -332,7 +385,7 @@ export async function startModelProxy(options: ProxyOptions): Promise<ModelProxy
     async closeTask(token) {
       const task = tasks.get(token);
       if (task === undefined) return noUsage;
-      task.open = false;
+      task.closed.abort();
       await Promise.all(task.inFlight);
       await task.logging;
       tasks.delete(token);
@@ -341,6 +394,7 @@ export async function startModelProxy(options: ProxyOptions): Promise<ModelProxy
     },
     usage: () => runUsage,
     async close() {
+      for (const task of tasks.values()) task.closed.abort();
       server.closeAllConnections();
       await new Promise((resolve) => server.close(resolve));
     },
@@ -435,6 +489,43 @@ function reply(res: ServerResponse, { status, type, message, retry }: Denial) {
     "x-should-retry": String(retry ?? status >= 500),
   });
   res.end(body);
+}
+
+/**
+ * How long to wait before retry `attempt`, counted from 0, of a request that
+ * got `upstream`, or undefined if the request succeeded or is not worth a
+ * retry. For a failed request, the API's `x-should-retry` decides first, as it
+ * does for the SDK.
+ */
+function retryDelayMs(
+  upstream: Attempt,
+  attempt: number,
+  { baseDelayMs, maxDelayMs }: RetryPolicy,
+): number | undefined {
+  if (upstream === "timeout" || (upstream !== "unreachable" && upstream.status < 400)) {
+    return undefined;
+  }
+  const asked = upstream === "unreachable" ? undefined : upstream.headers["x-should-retry"];
+  const worth =
+    asked === undefined
+      ? upstream === "unreachable" || retryStatuses.has(upstream.status)
+      : asked === "true";
+  if (!worth) return undefined;
+  const after = upstream === "unreachable" ? undefined : retryAfterMs(upstream.headers);
+  const backoff = baseDelayMs * 2 ** attempt * (1 - Math.random() / 4);
+  return Math.min(after ?? backoff, maxDelayMs);
+}
+
+/** The wait that `retry-after-ms`, or else `retry-after` in seconds or as a date, asks for. */
+function retryAfterMs(headers: Record<string, string>): number | undefined {
+  const milliseconds = Number.parseFloat(headers["retry-after-ms"] ?? "");
+  if (milliseconds >= 0) return milliseconds;
+  const after = headers["retry-after"];
+  if (after === undefined) return undefined;
+  const seconds = Number.parseFloat(after);
+  if (seconds >= 0) return seconds * 1000;
+  const date = Date.parse(after);
+  return Number.isNaN(date) ? undefined : Math.max(0, date - Date.now());
 }
 
 function runsInContainer(tool: unknown): boolean {
