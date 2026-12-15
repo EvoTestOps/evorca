@@ -32,8 +32,9 @@ import {
   addUsage,
   models,
   noUsage,
-  priceTable,
+  providers,
   usageOfLog,
+  type ApiKeys,
   type Effort,
   type ModelId,
   type ModelUsage,
@@ -102,8 +103,8 @@ export type OptimizeRequest = {
   readonly effort: Effort | undefined;
   readonly taskBudgetUsd: number | undefined;
   readonly seed: number | undefined;
-  readonly apiKey: string | undefined;
-  readonly upstreamUrl: string;
+  readonly apiKeys: ApiKeys;
+  readonly upstreamUrl: string | undefined;
   readonly signal: AbortSignal;
 };
 
@@ -229,8 +230,10 @@ async function create(
   if (split === undefined) {
     return `${benchmark.name} has no train, validation, and test split, which evorca optimize needs.`;
   }
-  if (!request.apiKey)
-    return "evorca optimize calls a model, so it needs ANTHROPIC_API_KEY in .env.";
+  const modelId = request.model ?? runDefaults.model;
+  const provider = providers[models[modelId].provider];
+  if (!request.apiKeys[models[modelId].provider])
+    return `evorca optimize calls ${modelId}, so it needs ${provider.keyVariable} in .env.`;
   const { usd, testUsd, metricCalls } = budgets;
   if (usd === undefined || testUsd === undefined || metricCalls === undefined) {
     return "evorca optimize needs --budget-usd, --test-budget-usd, and --max-metric-calls.";
@@ -254,7 +257,6 @@ async function create(
   const image = await runner.image(agent);
   if (typeof image === "string") return image;
   const method = methods[name]({ ...request.methodOptions });
-  const modelId = request.model ?? runDefaults.model;
   const id = `${new Date().toISOString().replace(/[-:]|\.\d+/g, "")}-${name}`;
   const dir = join(request.optimizationsDir, id);
   if (existsSync(dir)) return `Optimization ${id} exists. Start again in a second.`;
@@ -272,10 +274,10 @@ async function create(
       id: modelId,
       effort: request.effort ?? models[modelId].defaultEffort,
       taskBudgetUsd: request.taskBudgetUsd ?? runDefaults.taskBudgetUsd,
-      upstreamUrl: request.upstreamUrl,
-      prices: models[modelId].usdPerMTok,
+      upstreamUrl: request.upstreamUrl ?? provider.upstreamUrl,
+      prices: models[modelId].prices.usdPerMTok,
     },
-    priceTable: priceTable.id,
+    priceTable: models[modelId].prices.table,
     jobs: request.jobs ?? defaults.jobs,
     testRepeats: request.testRepeats ?? defaults.testRepeats,
     budgets: { usd, testUsd, metricCalls },
@@ -587,7 +589,8 @@ async function propose(
 ): ReturnType<MethodContext["propose"]> {
   const left = remaining().usd;
   if (left <= 0) throw new BudgetSpent("usd");
-  if (request.apiKey === undefined) throw new Error("A proposal needs the API key.");
+  const apiKey = request.apiKeys[models[state.record.model.id].provider];
+  if (apiKey === undefined) throw new Error("A proposal needs the API key.");
   const index = state.record.proposals.length;
   const log = join("proposals", String(index).padStart(3, "0"));
   const proposalDir = join(dir, log);
@@ -607,7 +610,7 @@ async function propose(
   const { model } = state.record;
   const proxy = await startModelProxy({
     upstreamUrl: model.upstreamUrl,
-    apiKey: request.apiKey,
+    apiKey,
     model: model.id,
     effort: model.effort,
     budgetUsd: left,

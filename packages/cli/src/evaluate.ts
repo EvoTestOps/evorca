@@ -34,15 +34,17 @@ import {
 } from "./benchmarks.js";
 import {
   addUsage,
+  cacheReadShare,
   models,
   noUsage,
-  priceTable,
+  providers,
   usageOfLog,
+  type ApiKeys,
   type Effort,
   type ModelId,
   type ModelUsage,
 } from "./models.js";
-import { startModelProxy, type ModelProxy } from "./proxy.js";
+import { adaptationOf, startModelProxy, type ModelProxy } from "./proxy.js";
 import { proxyUrl, removeRunNetworks, startRelay, type Relay } from "./relay.js";
 import { reportRuns } from "./report.js";
 import {
@@ -70,9 +72,10 @@ const run = promisify(execFile);
  * the run that `resume` names, to continue. A setting that is undefined comes
  * from that run, or else from its default: one run, the agent's `jobs`, every
  * row, a random seed, `claude-sonnet-5` at the model's default effort, a $50
- * run budget, and a $2 task budget. `apiKey` is the real API key, and
- * `upstreamUrl` is the API that the model proxy forwards to. `signal` stops the
- * runs, and `onRun` hears the ID of each run once its folder holds `run.json`.
+ * run budget, and a $2 task budget. `apiKeys` holds the real API keys, and
+ * `upstreamUrl`, if given, replaces the API of the model's provider that the
+ * model proxy forwards to. `signal` stops the runs, and `onRun` hears the ID
+ * of each run once its folder holds `run.json`.
  * For an agent that keeps skills, `skillsFrom` names a run whose skills the new
  * run starts with, and `skillsMode` says whether the new run learns or keeps
  * them frozen: frozen by default with `skillsFrom`, and learning without.
@@ -92,8 +95,8 @@ export type EvaluateRequest = {
   readonly effort: Effort | undefined;
   readonly budgetUsd: number | undefined;
   readonly taskBudgetUsd: number | undefined;
-  readonly apiKey: string | undefined;
-  readonly upstreamUrl: string;
+  readonly apiKeys: ApiKeys;
+  readonly upstreamUrl: string | undefined;
   readonly signal: AbortSignal;
   readonly onRun?: (runId: string) => void;
 };
@@ -286,9 +289,13 @@ async function evaluateRun(
     console.error(`${flags} apply only to an agent that calls a model, and ${name} does not.`);
     return false;
   }
-  if (agent.needsModel && !request.apiKey) {
-    console.error(`The ${name} agent calls a model, so evorca evaluate needs ANTHROPIC_API_KEY.`);
-    console.error("Put the key in .env at the repository root: ANTHROPIC_API_KEY=<key>");
+  const modelId = request.model ?? sameAs?.model?.id ?? runDefaults.model;
+  const provider = models[modelId].provider;
+  const apiKey = request.apiKeys[provider];
+  if (agent.needsModel && !apiKey) {
+    const { keyVariable } = providers[provider];
+    console.error(`The ${name} agent calls ${modelId}, so evorca evaluate needs ${keyVariable}.`);
+    console.error(`Put the key in .env at the repository root: ${keyVariable}=<key>`);
     return false;
   }
   const asksSkills = request.skillsFrom !== undefined || request.skillsMode !== undefined;
@@ -349,20 +356,16 @@ async function evaluateRun(
 
   const image = await ensureImage(agent.folder ?? name, agentsDir);
   const agentRecord: AgentRecord = { name, ...agent, image: image.tag, imageId: image.id };
-  const modelId = request.model ?? sameAs?.model?.id ?? runDefaults.model;
+  const adaptation = adaptationOf(modelId);
   const model: ModelSettings | null = agent.needsModel
     ? {
         id: modelId,
         effort: request.effort ?? sameAs?.model?.effort ?? models[modelId].defaultEffort,
         taskBudgetUsd:
           request.taskBudgetUsd ?? sameAs?.model?.taskBudgetUsd ?? runDefaults.taskBudgetUsd,
-        upstreamUrl: request.upstreamUrl,
-        prices: {
-          table: priceTable.id,
-          source: priceTable.source,
-          checkedAt: priceTable.checkedAt,
-          usdPerMTok: models[modelId].usdPerMTok,
-        },
+        upstreamUrl: request.upstreamUrl ?? providers[provider].upstreamUrl,
+        prices: models[modelId].prices,
+        ...(adaptation === undefined ? {} : { adaptation }),
       }
     : null;
   if (sameAs !== undefined) {
@@ -511,7 +514,7 @@ async function evaluateRun(
   if (signal.aborted) onStop();
   else signal.addEventListener("abort", onStop, { once: true });
   try {
-    if (model !== null && budgetUsd !== null && request.apiKey !== undefined) {
+    if (model !== null && budgetUsd !== null && apiKey !== undefined) {
       const others = [...(runRecords?.values() ?? [])].filter(
         (other) => !plans.some((plan) => plan.scenario === other.scenario),
       );
@@ -524,7 +527,7 @@ async function evaluateRun(
       );
       const proxy = await startModelProxy({
         upstreamUrl: model.upstreamUrl,
-        apiKey: request.apiKey,
+        apiKey,
         model: model.id,
         effort: model.effort,
         budgetUsd,
@@ -654,7 +657,8 @@ async function evaluateScenario(
   printSummary(summary);
   if (model !== undefined) {
     const usage = totalUsage([...records.values()], record.abandoned, model.settings);
-    console.log(`  model   ${usage.requests} requests, $${usage.costUsd.toFixed(4)}`);
+    const cached = `${Math.round(cacheReadShare(usage) * 100)}% of input from the cache`;
+    console.log(`  model   ${usage.requests} requests, $${usage.costUsd.toFixed(4)}, ${cached}`);
   }
   return scores;
 }
@@ -726,7 +730,7 @@ async function runTask(
         network: name,
         baseUrl: proxyUrl,
         token,
-        model: settings.id,
+        model: settings.adaptation?.agentModel ?? settings.id,
         effort: settings.effort,
         taskBudgetUsd: settings.taskBudgetUsd,
       };

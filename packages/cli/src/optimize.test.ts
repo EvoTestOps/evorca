@@ -154,7 +154,7 @@ async function request(overrides: Partial<OptimizeRequest & { readonly cacheDir:
     effort: undefined,
     taskBudgetUsd: undefined,
     seed: 7,
-    apiKey: "sk-test",
+    apiKeys: { anthropic: "sk-test", fireworks: undefined },
     upstreamUrl: await startModelApi(proposer),
     signal: new AbortController().signal,
     dataDir: join(root, "data"),

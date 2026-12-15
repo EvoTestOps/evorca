@@ -9,7 +9,8 @@ import { readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { Agent, AgentName, Outcome, SkillsPhase } from "./agents.js";
-import { isRecord, type Effort, type ModelId, type ModelUsage, type Prices } from "./models.js";
+import { isRecord, type Effort, type ModelId, type ModelUsage, type PriceList } from "./models.js";
+import type { Adaptation } from "./proxy.js";
 
 /**
  * What `run.json` records about one task. After `row` comes the task's label,
@@ -28,19 +29,17 @@ export type TaskRecord = {
 
 /**
  * The model of a run: its API ID, its effort, the budget of each task, the API
- * that the proxy forwards to, and the prices behind each cost.
+ * that the proxy forwards to, and the prices behind each cost. `adaptation` is
+ * missing unless the proxy changes the agent's requests for the model, and
+ * then it says how.
  */
 export type ModelSettings = {
   readonly id: ModelId;
   readonly effort: Effort;
   readonly taskBudgetUsd: number;
   readonly upstreamUrl: string;
-  readonly prices: {
-    readonly table: string;
-    readonly source: string;
-    readonly checkedAt: string;
-    readonly usdPerMTok: Prices;
-  };
+  readonly prices: PriceList;
+  readonly adaptation?: Adaptation;
 };
 
 /** The agent of a run: its entry in the agents table, its name, and its image. */

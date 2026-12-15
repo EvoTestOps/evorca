@@ -78,7 +78,9 @@ describe("the model proxy", () => {
 
     expect(message.usage.input_tokens).toBe(1000);
     expect(mock.requests).toHaveLength(1);
-    expect(mock.requests[0]?.headers["x-api-key"]).toBe(realKey);
+    expect(mock.requests[0]?.headers).toMatchObject({ "x-api-key": realKey });
+    expect(mock.requests[0]?.headers).not.toHaveProperty("authorization");
+    expect(mock.requests[0]?.headers).not.toHaveProperty("x-session-affinity");
     expect(JSON.stringify(mock.requests[0])).not.toContain(token);
     expect(await proxy.closeTask(token)).toMatchObject({
       requests: 1,
@@ -331,5 +333,125 @@ describe("the model proxy", () => {
     expect(usage).toMatchObject({ requests: 1, inputTokens: 10 });
     expect((await inFlight).status).toBe(200);
     expect((await post(token, ask("hi"))).status).toBe(401);
+  });
+});
+
+describe("the model proxy for a Fireworks model", () => {
+  const kimi = "accounts/fireworks/models/kimi-k3p1-pro";
+  const submitAnswer = {
+    name: "submit_answer",
+    description: "Submit your final answer to the issue.",
+    strict: true,
+    input_schema: {
+      type: "object",
+      properties: { root_causes: { type: "array", items: { type: "object" } } },
+      required: ["root_causes"],
+      additionalProperties: false,
+    },
+  };
+  const agentRequest = (text: object | string) => ({
+    ...ask(text),
+    system: [
+      { type: "text", text: "You are a DevOps assistant.", cache_control: { type: "ephemeral" } },
+    ],
+    tools: [{ type: "bash_20250124", name: "bash" }, submitAnswer],
+    thinking: { type: "adaptive", display: "summarized" },
+    output_config: { effort: "high" },
+    cache_control: { type: "ephemeral" },
+  });
+
+  beforeEach(async () => {
+    await proxy.close();
+    await start({ model: kimi });
+  });
+
+  it("sends the agent's request with the run's model, a custom bash tool, and the key as a bearer token", async () => {
+    const { token } = open();
+    const sent = agentRequest("hi");
+
+    expect((await post(token, sent)).status).toBe(200);
+
+    const [request] = mock.requests;
+    expect(request?.headers).toMatchObject({ authorization: `Bearer ${realKey}` });
+    expect(request?.headers).not.toHaveProperty("x-api-key");
+    expect(request?.body).toEqual({
+      ...sent,
+      model: kimi,
+      tools: [
+        {
+          name: "bash",
+          description: expect.any(String),
+          input_schema: {
+            type: "object",
+            properties: {
+              command: expect.objectContaining({ type: "string" }),
+              restart: expect.objectContaining({ type: "boolean" }),
+            },
+          },
+        },
+        submitAnswer,
+      ],
+    });
+  });
+
+  it("prices the usage that Fireworks reports, with cache reads and no cache writes", async () => {
+    const { token } = open();
+    const usage = {
+      input_tokens: 120,
+      output_tokens: 21,
+      cache_creation_input_tokens: 0,
+      cache_read_input_tokens: 3315,
+      cache_creation: null,
+      service_tier: null,
+      inference_geo: null,
+    };
+
+    expect((await post(token, agentRequest({ usage }))).status).toBe(200);
+
+    expect(await proxy.closeTask(token)).toMatchObject({
+      inputTokens: 120,
+      outputTokens: 21,
+      cacheCreation5mInputTokens: 0,
+      cacheCreation1hInputTokens: 0,
+      cacheReadInputTokens: 3315,
+      costUsd: (120 * 2 + 21 * 10 + 3315 * 0.2) / 1e6,
+    });
+  });
+
+  it("gives each task its own session, so the requests of a task share a cache", async () => {
+    const first = open(2, "first");
+    const second = open(2, "second");
+
+    await post(first.token, agentRequest("one"));
+    await post(first.token, agentRequest("two"));
+    await post(second.token, agentRequest("one"));
+
+    const sessions = mock.requests.map((request) => request.headers["x-session-affinity"]);
+    expect(sessions[0]).toEqual(expect.any(String));
+    expect(sessions[1]).toBe(sessions[0]);
+    expect(sessions[2]).not.toBe(sessions[0]);
+  });
+
+  it("takes the model by its own ID as well as by the name that the agents call it", async () => {
+    const { token } = open();
+
+    expect((await post(token, { ...agentRequest("hi"), model: kimi })).status).toBe(200);
+    expect((await post(token, { ...agentRequest("hi"), model: "claude-opus-5-5" })).status).toBe(
+      400,
+    );
+    expect(mock.requests).toHaveLength(1);
+  });
+
+  it("denies a client tool that Fireworks cannot take", async () => {
+    const { token } = open();
+    const tools = [{ type: "text_editor_20250728", name: "str_replace_based_edit_tool" }];
+
+    const response = await post(token, { ...agentRequest("hi"), tools });
+
+    expect(response).toMatchObject({
+      status: 400,
+      body: { error: { type: "invalid_request_error", message: expect.stringContaining("bash") } },
+    });
+    expect(mock.requests).toHaveLength(0);
   });
 });

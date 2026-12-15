@@ -1,16 +1,17 @@
 /**
  * The model proxy, which `evorca evaluate` runs on the host for an agent that
  * calls a model. It listens on 127.0.0.1 and forwards one kind of request,
- * `POST /v1/messages` without streaming, to the Anthropic API. Each task gets
+ * `POST /v1/messages` without streaming, to the API that serves the run's
+ * model: the Anthropic API, or the Messages API of Fireworks. Each task gets
  * its own token. The proxy maps the token to the task and sends the real API
  * key upstream instead, so no container ever holds the key. It denies a request
- * that breaks the contract or that a spent budget forbids, retries a request
- * that the API turns away for the moment, and it appends each request of a
- * task to the task's `requests.jsonl`.
+ * that breaks the contract or that a spent budget forbids, changes what the
+ * provider would refuse, retries a request that the API turns away for the
+ * moment, and it appends each request of a task to the task's `requests.jsonl`.
  *
  * @module
  */
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { appendFile } from "node:fs/promises";
 import {
   createServer,
@@ -28,11 +29,13 @@ import {
   isRecord,
   models,
   noUsage,
+  providers,
   tokensOf,
   type Effort,
   type ModelId,
   type ModelUsage,
   type Prices,
+  type ProviderName,
   type RequestEntry,
 } from "./models.js";
 
@@ -93,6 +96,7 @@ export type ModelProxy = {
 type Task = {
   readonly budgetUsd: number;
   readonly logPath: string;
+  readonly session: string;
   usage: ModelUsage;
   readonly closed: AbortController;
   readonly inFlight: Set<Promise<void>>;
@@ -115,7 +119,82 @@ type Attempt = Upstream | "timeout" | "unreachable";
 
 class UpstreamTimeout extends Error {}
 
-type Policy = { readonly model: ModelId; readonly effort: Effort };
+type Policy = { readonly model: ModelId; readonly effort: Effort; readonly route: Route };
+
+/**
+ * What the proxy changes in the requests of an agent for a model that the
+ * agents do not call by its own ID, so that a run records how its conditions
+ * differ from a run of a model that they do. The agent calls the model
+ * `agentModel`, and each sentence of `changes` says what else differs.
+ */
+export type Adaptation = { readonly agentModel: string; readonly changes: readonly string[] };
+
+/**
+ * How the proxy reaches a provider: the headers that carry the API key and a
+ * task's `session`, the response header that holds the request ID, and the
+ * adaptation, if any. `clientTool` returns what the proxy sends for a client
+ * tool that the agent runs itself, such as `bash_20250124`, or undefined if
+ * the provider cannot take it. `clientTools` names those it takes.
+ */
+type Route = {
+  readonly headers: (apiKey: string, session: string) => Record<string, string>;
+  readonly requestIdHeader: string;
+  readonly clientTool: (tool: Record<string, unknown>) => Record<string, unknown> | undefined;
+  readonly clientTools: string;
+  readonly adaptation: Adaptation | undefined;
+};
+
+const fireworksBash = {
+  description:
+    "Runs a command in a bash session that keeps its working directory, variables, and files between calls. Set restart to true to restart the session.",
+  input_schema: {
+    type: "object",
+    properties: {
+      command: { type: "string", description: "The command to run." },
+      restart: { type: "boolean", description: "Restarts the bash session when true." },
+    },
+  },
+};
+
+const routes: Readonly<Record<ProviderName, Route>> = {
+  anthropic: {
+    headers: (apiKey) => ({ "x-api-key": apiKey }),
+    requestIdHeader: "request-id",
+    clientTool: (tool) =>
+      typeof tool.type === "string" && /^(bash|text_editor|memory)_\d+$/.test(tool.type)
+        ? tool
+        : undefined,
+    clientTools: "the bash, text editor, and memory tools",
+    adaptation: undefined,
+  },
+  fireworks: {
+    headers: (apiKey, session) => ({
+      authorization: `Bearer ${apiKey}`,
+      "x-session-affinity": session,
+    }),
+    requestIdHeader: "x-request-id",
+    clientTool: (tool) =>
+      tool.type === "bash_20250124" ? { name: tool.name, ...fireworksBash } : undefined,
+    clientTools: "the bash tool bash_20250124",
+    adaptation: {
+      agentModel: "claude-sonnet-5",
+      changes: [
+        "The agents price only claude-sonnet-5, so the agent calls the model by that name, and the proxy sends the run's model in its place. The agent's own cost estimate, and the point at which it wraps up for its budget, use the prices of claude-sonnet-5.",
+        "Fireworks takes only custom tools, so the proxy sends a bash_20250124 tool as a custom tool of the same name, with a description and an input schema of command and restart.",
+        "Fireworks caches prompt prefixes on its own, so cache_control has no effect, and it charges and reports no cache writes. The proxy sends one x-session-affinity per task, so the requests of a task share a cache.",
+        "Fireworks turns output_config.effort into its own reasoning effort. Its thinking blocks have an empty signature, and the agent sends them back as they are.",
+      ],
+    },
+  },
+};
+
+/**
+ * Returns what the proxy changes in the requests of an agent for `model`, or
+ * undefined if it changes nothing.
+ */
+export function adaptationOf(model: ModelId): Adaptation | undefined {
+  return routes[models[model].provider].adaptation;
+}
 
 const maxBodyBytes = 32 * 2 ** 20;
 const maxRequestsInFlight = 4;
@@ -123,11 +202,11 @@ const upstreamTimeoutMs = 15 * 60_000;
 const forwardedResponseHeaders = [
   "content-type",
   "request-id",
+  "x-request-id",
   "retry-after",
   "retry-after-ms",
   "x-should-retry",
 ];
-const clientTools = /^(bash|text_editor|memory)_\d+$/;
 const retryStatuses: ReadonlySet<number> = new Set([429, 500, 502, 503, 529]);
 
 const bodyRules: readonly ((
@@ -138,10 +217,12 @@ const bodyRules: readonly ((
     body.stream === undefined || body.stream === false
       ? undefined
       : "The model proxy does not forward streaming. Leave out stream or set it to false.",
-  (body, { model }) =>
-    body.model === model
+  (body, { model, route }) => {
+    const name = route.adaptation?.agentModel ?? model;
+    return body.model === name || body.model === model
       ? undefined
-      : `This run calls ${model}, not ${JSON.stringify(body.model)}.`,
+      : `This run calls ${name}, not ${JSON.stringify(body.model)}.`;
+  },
   (body, { model, effort }) => {
     const config = isRecord(body.output_config) ? body.output_config : {};
     const asked = config.effort ?? models[model].defaultEffort;
@@ -149,10 +230,10 @@ const bodyRules: readonly ((
       ? undefined
       : `This run uses effort ${effort}, not ${JSON.stringify(asked)}. Set output_config.effort.`;
   },
-  (body) =>
-    !Array.isArray(body.tools) || body.tools.every(runsInContainer)
+  (body, { route }) =>
+    !Array.isArray(body.tools) || body.tools.every((tool) => toolToSend(tool, route) !== undefined)
       ? undefined
-      : "The model proxy forwards only tools that the agent runs itself: custom tools and the bash, text editor, and memory tools.",
+      : `The model proxy forwards only tools that the agent runs itself: custom tools and ${route.clientTools}.`,
   (body) =>
     body.mcp_servers === undefined
       ? undefined
@@ -173,7 +254,10 @@ const bodyRules: readonly ((
  * @throws Error if the proxy cannot listen.
  */
 export async function startModelProxy(options: ProxyOptions): Promise<ModelProxy> {
-  const prices: Prices = models[options.model].usdPerMTok;
+  const { provider, prices: priceList } = models[options.model];
+  const prices: Prices = priceList.usdPerMTok;
+  const route = routes[provider];
+  const upstreamName = providers[provider].name;
   const backoff = options.retry ?? defaultRetry;
   const tasks = new Map<string, Task>();
   let runUsage = options.spent;
@@ -260,7 +344,7 @@ export async function startModelProxy(options: ProxyOptions): Promise<ModelProxy
         message: `The request is larger than ${maxBodyBytes} bytes.`,
       });
     }
-    const checked = check(req.headers, text, options);
+    const checked = check(req.headers, text, { ...options, route });
     if ("denial" in checked) return deny(res, task, checked.denial);
     // One request of a task at a time, so the budget check counts every earlier response.
     const turn = task.turn.then(() => send(res, task, req.headers, checked.body));
@@ -295,8 +379,9 @@ export async function startModelProxy(options: ProxyOptions): Promise<ModelProxy
   ): Promise<Attempt> => {
     const started = performance.now();
     const at = new Date().toISOString();
-    const upstream = await forward(options, headers, body).catch((error: unknown) =>
-      error instanceof UpstreamTimeout ? ("timeout" as const) : ("unreachable" as const),
+    const upstream = await forward(options, route, task.session, headers, body).catch(
+      (error: unknown) =>
+        error instanceof UpstreamTimeout ? ("timeout" as const) : ("unreachable" as const),
     );
     const seconds = Math.round(performance.now() - started) / 1000;
     const retried = attempt === 0 ? {} : { retry: attempt };
@@ -328,7 +413,7 @@ export async function startModelProxy(options: ProxyOptions): Promise<ModelProxy
       at,
       status: upstream.status,
       seconds,
-      requestId: upstream.headers["request-id"] ?? null,
+      requestId: upstream.headers[route.requestIdHeader] ?? null,
       error,
       tokens,
       costUsd: tokens === null ? 0 : costUsd(tokens, prices),
@@ -346,13 +431,13 @@ export async function startModelProxy(options: ProxyOptions): Promise<ModelProxy
           ? {
               status: 504,
               type: "timeout_error",
-              message: `The Anthropic API did not answer within ${upstreamTimeoutMs / 60_000} minutes. Ask for fewer max_tokens.`,
+              message: `The ${upstreamName} did not answer within ${upstreamTimeoutMs / 60_000} minutes. Ask for fewer max_tokens.`,
               retry: false,
             }
           : {
               status: 502,
               type: "api_error",
-              message: "The model proxy could not reach the Anthropic API.",
+              message: `The model proxy could not reach the ${upstreamName}.`,
             },
       );
     }
@@ -373,6 +458,7 @@ export async function startModelProxy(options: ProxyOptions): Promise<ModelProxy
       tasks.set(token, {
         budgetUsd,
         logPath,
+        session: randomUUID(),
         usage: noUsage,
         closed: new AbortController(),
         inFlight: new Set(),
@@ -404,7 +490,8 @@ export async function startModelProxy(options: ProxyOptions): Promise<ModelProxy
 /**
  * Checks a request against the run's policy. It returns the body to forward,
  * serialized again from what it checked, so a duplicate key or a byte that the
- * API would read another way cannot slip past a rule.
+ * API would read another way cannot slip past a rule. The body names the run's
+ * model, and each client tool is what the provider's route sends for it.
  */
 function check(
   headers: IncomingHttpHeaders,
@@ -423,11 +510,16 @@ function check(
     const reason = rule(body, policy);
     if (reason !== undefined) return invalid(reason);
   }
-  return { body: Buffer.from(JSON.stringify(body)) };
+  const tools = Array.isArray(body.tools)
+    ? { tools: body.tools.map((tool) => toolToSend(tool, policy.route)) }
+    : {};
+  return { body: Buffer.from(JSON.stringify({ ...body, model: policy.model, ...tools })) };
 }
 
 async function forward(
   { upstreamUrl, apiKey }: ProxyOptions,
+  route: Route,
+  session: string,
   headers: IncomingHttpHeaders,
   body: Buffer,
 ): Promise<Upstream> {
@@ -442,7 +534,7 @@ async function forward(
         headers: {
           "content-type": "application/json",
           "content-length": body.length,
-          "x-api-key": apiKey,
+          ...route.headers(apiKey, session),
           ...(version === undefined ? {} : { "anthropic-version": version }),
         },
       },
@@ -528,12 +620,15 @@ function retryAfterMs(headers: Record<string, string>): number | undefined {
   return Number.isNaN(date) ? undefined : Math.max(0, date - Date.now());
 }
 
-function runsInContainer(tool: unknown): boolean {
-  if (!isRecord(tool)) return false;
-  const { type } = tool;
-  return (
-    type === undefined || type === "custom" || (typeof type === "string" && clientTools.test(type))
-  );
+/**
+ * Returns what the proxy sends for `tool` to the provider of `route`: a custom
+ * tool as it is, and a client tool as the route sends it. It returns undefined
+ * for a tool that the agent does not run itself, or that the provider cannot
+ * take.
+ */
+function toolToSend(tool: unknown, route: Route): Record<string, unknown> | undefined {
+  if (!isRecord(tool)) return undefined;
+  return tool.type === undefined || tool.type === "custom" ? tool : route.clientTool(tool);
 }
 
 function hasUrlSource(value: unknown): boolean {
