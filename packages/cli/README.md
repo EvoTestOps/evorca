@@ -9,7 +9,7 @@ The `evorca` command. From the repository root, `pnpm evorca` runs it without a 
 - `evorca fetch`, which downloads the answer keys and the telemetry of a benchmark's scenarios into `data/benchmarks/<benchmark>/<scenario>/` at the repository root, or reads them from dataset archives on disk.
 - `evorca reproduce`, which downloads only the answer keys and checks that evorca reproduces the scores that a benchmark publishes. It keeps the scorer's checkout and environment in `.cache/` at the repository root.
 - `evorca evaluate`, which runs an agent from `agents/` on a benchmark's scenarios, one Docker container per task and several tasks at a time, scores the answers, and keeps each run in `data/runs/<benchmark>/<scenario>/` at the repository root. A run that stops can resume from its last finished task. `--runs` repeats a run with the same settings. An agent that calls a model reaches the Anthropic API only through a proxy that holds the API key and the budgets.
-- `evorca optimize`, which improves the skill library of an agent that keeps skills, such as `skills`, with a method, Meta-Harness, on the train and validation tasks of a benchmark's split, evaluating each candidate with `evorca evaluate`, and then tests the seed and the best candidate on the test tasks. It keeps each optimization in `data/optimizations/<benchmark>/` at the repository root, and a stopped optimization resumes without paying for a result again.
+- `evorca optimize`, which improves the skill library of an agent that keeps skills, such as `skills`, with a method, GEPA or Meta-Harness, on the train and validation tasks of a benchmark's split, evaluating each candidate with `evorca evaluate`, and then tests the seed and the best candidate on the test tasks. It keeps each optimization in `data/optimizations/<benchmark>/` at the repository root, and a stopped optimization resumes without paying for a result again.
 - `evorca report`, which prints the mean, the spread, the cost, and the wall time of finished runs from their folders.
 - `evorca watch`, which shows a run full screen while it runs: its progress, each task as a dot, and the commands, output, and reasoning of one task's agent. It reads the run folder and never changes the run.
 - Two benchmarks, `openrca` through [`@evorca/openrca`](../openrca/README.md) and `rcaeval` through [`@evorca/rcaeval`](../rcaeval/README.md). The commands, the shell, and the view run a benchmark through the `Benchmark` of `src/benchmarks.ts`. `src/openrca.ts` and `src/rcaeval.ts` give those of `openrca` and `rcaeval`, and the `benchmarks` table in `src/main.ts` names them. The shell's `/benchmark` runs `openrca` only. A `Benchmark` may also have a `split`: the train, validation, or test part of each task, and the metric of a task that a method which learns from tasks maximizes. `openrca` has the split of [`@evorca/openrca`](../openrca/README.md#split-the-tasks) and maximizes the partial score. `rcaeval` has the split of [`@evorca/rcaeval/scoring`](../rcaeval/README.md#split-the-cases) and maximizes Avg@5.
@@ -62,7 +62,7 @@ evorca watch --benchmark=<benchmark> [--scenario=<scenario>...] [<run ID>]
 - `--budget-usd` caps what the run spends on the model, in US dollars, and defaults to 50. `--task-budget-usd` caps what each task spends and defaults to 2.
 - The four model flags apply only to an agent that calls a model.
 - `--resume` continues the run with that ID. The run keeps its agent, seed, rows, and model settings. `--jobs` and `--budget-usd` can change. With `--scenario`, the command resumes only those scenarios of the run. Resuming one run of a `--runs` series finishes the whole series.
-- `evorca optimize` takes `--agent`, an agent that keeps skills, `--method`, `meta-harness`, and three budgets, and the `--rows`, `--jobs`, and model flags of `evorca evaluate`. `--resume` continues an optimization. See [Optimize the skill library](#optimize-the-skill-library) for these and its other flags.
+- `evorca optimize` takes `--agent`, an agent that keeps skills, `--method`, `gepa` or `meta-harness`, and three budgets, and the `--rows`, `--jobs`, and model flags of `evorca evaluate`. `--resume` continues an optimization. See [Optimize the skill library](#optimize-the-skill-library) for these and its other flags.
 - `evorca report` takes one or more run IDs. With `--scenario`, it reports only those scenarios.
 - `evorca watch` takes one run ID or none. Without one, it follows the newest run in the folders of the scenarios.
 - `EVORCA_SEED`, a non-negative integer in the environment, sets the seed of `evorca evaluate`, and of every evaluation of `evorca optimize`. Without it, the command picks a seed and prints it, or uses the seed of the run it resumes.
@@ -438,6 +438,18 @@ The resume first finishes the evaluation that was running, by resuming its run. 
 `--seed-from=<optimization ID>` reuses the seed's finished evaluations from an earlier optimization of the same split, with the same agent image and model settings. Every evaluation in `optimization.json` names its run, so a command that reads runs, such as `evorca report`, can take the test runs of the seed and of the best candidate. So two methods compare against one set of seed runs, paid once.
 
 Before it spends anything, the command exits with code 1 if `--method` or a budget is missing, if the benchmark has no split, if a part of the split has no tasks, if the data is missing, if there is no API key, or if Docker does not answer. It stops with an error if the seed's first evaluation answers none of its tasks, each ending with `nonzero-exit` or `invalid-prediction`, because then the agent cannot read the benchmark's tasks.
+
+### GEPA
+
+`--method=gepa` runs `gepa.optimize` of [GEPA](https://arxiv.org/abs/2507.19457) 0.1.4, the library itself, with `LESSONS.md` as the one text that it evolves. `gepa/uv.lock` pins it, and the first run creates its Python environment in `.cache/gepa/venv/`, so you need [uv](https://docs.astral.sh/uv/) and network access to pypi.org. The command answers each evaluation and each reflection that GEPA asks for. GEPA keeps its state in `method/gepa/`, so a resume continues its loop, and the command serves again each evaluation that GEPA repeats.
+
+GEPA's settings are the defaults of `gepa.optimize`: Pareto selection of a parent over the validation tasks, minibatches of 3 train tasks in epoch-shuffled order, no merge, a child accepted only if it beats its parent on the minibatch, and the default reflection prompt. A reflection may spend $1. It sees, for each task of the minibatch, the instruction, the agent's commands and last words, its answer, its score, and the benchmark's feedback, which names the true root cause. GEPA stops before an iteration once fewer than 3 metric calls or no US dollars are left.
+
+It differs from the paper in these ways:
+
+- The reflection model is the run's model, not a separate one.
+- Each reflection prompt goes in two blocks, the current text with a cache breakpoint and the rest, so reflections on the same parent read the first block from the cache. The text is GEPA's own.
+- The budget counts each train or validation task that ran, not each one that GEPA asked for: a result on disk costs nothing.
 
 ### Meta-Harness
 

@@ -1,6 +1,6 @@
 /**
  * What `evorca optimize` does. It improves the skill library of an agent that
- * keeps skills, such as `skills`, with a method, such as Meta-Harness,
+ * keeps skills, such as `skills`, with a method, such as GEPA or Meta-Harness,
  * on the train and validation tasks of a benchmark's split. Then it evaluates
  * the seed library and the best candidate on the test tasks, a few times each,
  * so `evorca report` compares them.
@@ -26,6 +26,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { agents, dockerVersions, ensureImage, type Agent, type AgentName } from "./agents.js";
 import type { Benchmark, Task } from "./benchmarks.js";
 import { evaluate, gitState, runDefaults } from "./evaluate.js";
+import { gepa } from "./gepa.js";
 import { metaHarness } from "./meta-harness.js";
 import {
   addUsage,
@@ -67,6 +68,7 @@ import { writeJson } from "./runs.js";
 
 /** The methods that `--method` takes, each made from its options. */
 export const methods = {
+  gepa,
   "meta-harness": metaHarness,
 } satisfies Record<string, (options: Readonly<Record<string, unknown>>) => Method>;
 
