@@ -1,0 +1,25 @@
+{
+  "name": "@evorca/rcaeval",
+  "version": "0.0.0",
+  "private": true,
+  "description": "RCAEval benchmark support for evorca.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./dataset": "./src/dataset/index.ts",
+    "./scoring": "./src/scoring/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests",
+    "pin-files": "tsx scripts/pin-files.ts"
+  },
+  "dependencies": {
+    "hyparquet": "^1.35.1"
+  },
+  "devDependencies": {
+    "hyparquet-writer": "^0.18.9",
+    "tsx": "^4.23.15"
+  }
+}
