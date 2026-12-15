@@ -22,6 +22,7 @@ async function start(options: Partial<ProxyOptions> = {}) {
     effort: "high",
     budgetUsd: 10,
     spent: noUsage,
+    retry: { retries: 2, baseDelayMs: 1, maxDelayMs: 1000 },
     ...options,
   });
 }
@@ -220,7 +221,56 @@ describe("the model proxy", () => {
     expect(proxy.usage().costUsd).toBe(1.005);
   });
 
-  it("passes an upstream error through, counts it, and lets the SDK retry it", async () => {
+  it.each([
+    [429, "rate_limit_error"],
+    [503, "api_error"],
+    [529, "overloaded_error"],
+  ])("retries a %i until the API answers, and counts the retries", async (status, type) => {
+    const { token, logPath } = open();
+    const usage = { input_tokens: 1000, output_tokens: 200 };
+
+    const message = await client(token).messages.create(ask({ status, type, times: 2, usage }));
+
+    expect(message.usage.input_tokens).toBe(1000);
+    expect(mock.requests).toHaveLength(3);
+    expect(await proxy.closeTask(token)).toMatchObject({
+      requests: 3,
+      upstreamErrors: 2,
+      retries: 2,
+      costUsd: 0.004,
+    });
+    const logged = await entries(logPath);
+    expect(logged).toMatchObject([
+      { status, error: type },
+      { status, error: type, retry: 1 },
+      { status: 200, error: null, retry: 2, costUsd: 0.004 },
+    ]);
+    expect(logged[0]).not.toHaveProperty("retry");
+  });
+
+  it("waits as long as retry-after-ms asks before it retries", async () => {
+    const { token } = open();
+    const started = performance.now();
+
+    await client(token).messages.create(
+      ask({ status: 429, type: "rate_limit_error", times: 1, retryAfterMs: 300 }),
+    );
+
+    expect(performance.now() - started).toBeGreaterThanOrEqual(300);
+    expect(mock.requests).toHaveLength(2);
+  });
+
+  it("does not retry an error that the same request would get again", async () => {
+    const { token } = open();
+
+    const response = await post(token, ask({ status: 400, type: "invalid_request_error" }));
+
+    expect(response.status).toBe(400);
+    expect(mock.requests).toHaveLength(1);
+    expect(await proxy.closeTask(token)).toMatchObject({ requests: 1, retries: 0 });
+  });
+
+  it("passes the last error through after its retries, and the SDK may retry it", async () => {
     const { token } = open();
 
     const failed = client(token, 1)
@@ -228,15 +278,29 @@ describe("the model proxy", () => {
       .catch((error: unknown) => error);
 
     expect(await failed).toMatchObject({ status: 529, type: "overloaded_error" });
-    expect(mock.requests).toHaveLength(2);
+    expect(mock.requests).toHaveLength(6);
     expect(await proxy.closeTask(token)).toMatchObject({
-      requests: 2,
-      upstreamErrors: 2,
+      requests: 6,
+      upstreamErrors: 6,
+      retries: 4,
       costUsd: 0,
     });
   });
 
-  it("answers 502 when the API cannot be reached", async () => {
+  it("stops waiting to retry once the task closes", async () => {
+    await proxy.close();
+    await start({ retry: { retries: 2, baseDelayMs: 60_000, maxDelayMs: 60_000 } });
+    const { token } = open();
+
+    const failed = post(token, ask({ status: 529, type: "overloaded_error" }));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const usage = await proxy.closeTask(token);
+
+    expect(usage).toMatchObject({ requests: 1, retries: 0 });
+    expect((await failed).status).toBe(529);
+  });
+
+  it("answers 502 when the API cannot be reached, after its retries", async () => {
     await proxy.close();
     await start({ upstreamUrl: "http://127.0.0.1:9" });
     const { token, logPath } = open();
@@ -244,9 +308,15 @@ describe("the model proxy", () => {
     const response = await post(token, ask("hi"));
 
     expect(response).toMatchObject({ status: 502, body: { error: { type: "api_error" } } });
-    expect(await proxy.closeTask(token)).toMatchObject({ requests: 1, upstreamErrors: 1 });
+    expect(await proxy.closeTask(token)).toMatchObject({
+      requests: 3,
+      upstreamErrors: 3,
+      retries: 2,
+    });
     expect(await entries(logPath)).toMatchObject([
       { kind: "forwarded", status: 502, error: "upstream_unreachable", tokens: null },
+      { status: 502, error: "upstream_unreachable", retry: 1 },
+      { status: 502, error: "upstream_unreachable", retry: 2 },
     ]);
   });
 

@@ -6,6 +6,7 @@ import {
   noUsage,
   tokensOf,
   usageOfLog,
+  type ModelUsage,
   type RequestEntry,
   type Tokens,
 } from "./models.js";
@@ -139,11 +140,30 @@ describe("usageOfLog", () => {
       outputTokens: 10_000,
       requests: 2,
       upstreamErrors: 1,
+      retries: 0,
       deniedRequests: 1,
       budgetExhausted: true,
       modelSeconds: 1.75,
       costUsd: 0.6,
     });
+  });
+
+  it("counts the requests that retried a failed one", () => {
+    const retried = { ...entries[0], retry: 1 };
+
+    expect(usageOfLog(`${log}${JSON.stringify(retried)}\n`, prices)).toMatchObject({
+      requests: 3,
+      retries: 1,
+      costUsd: 1.2,
+    });
+  });
+
+  it("adds a usage from a run.json that has no retries", () => {
+    const { retries: _, ...older } = usageOfLog(log, prices);
+    const retried = { ...entries[1], retry: 1 };
+    const newer = usageOfLog(`${log}${JSON.stringify(retried)}\n`, prices);
+
+    expect(addUsage(older as ModelUsage, newer, prices)).toMatchObject({ requests: 5, retries: 1 });
   });
 
   it("skips a last line that a crash cut short", () => {
