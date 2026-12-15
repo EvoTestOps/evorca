@@ -111,6 +111,9 @@ importers:
       hyparquet-writer:
         specifier: ^0.18.9
         version: 0.18.9
+      tsx:
+        specifier: ^4.23.15
+        version: 4.23.15
 
 packages:
 

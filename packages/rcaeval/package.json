@@ -6,16 +6,19 @@
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./dataset": "./src/dataset/index.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run --passWithNoTests",
+    "pin-files": "tsx scripts/pin-files.ts"
   },
   "dependencies": {
     "hyparquet": "^1.35.1"
   },
   "devDependencies": {
-    "hyparquet-writer": "^0.18.9"
+    "hyparquet-writer": "^0.18.9",
+    "tsx": "^4.23.15"
   }
 }
