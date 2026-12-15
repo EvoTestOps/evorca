@@ -1,7 +1,9 @@
 /**
  * What a benchmark gives evorca: its scenarios and how to fetch them, the tasks
  * of each scenario, what an agent reads for a task, what an agent that learns
- * sees of a task once it answers, and how to score the agent's answers. `evorca evaluate`, `evorca report`, `evorca watch`, and the
+ * sees of a task once it answers, how to score the agent's answers, and, if
+ * the benchmark has one, its split of the tasks into train, validation, and
+ * test. `evorca evaluate`, `evorca report`, `evorca watch`, and the
  * `/benchmark` picker run every benchmark through a {@link Benchmark}, and the
  * `benchmarks` table in `main.ts` names each one.
  *
@@ -92,6 +94,15 @@ export type Scores = {
   readonly summary?: Summary;
 };
 
+/** The parts of a benchmark's split, in the order that a method uses them. */
+export const splitParts = ["train", "validation", "test"] as const;
+
+/**
+ * One part of a benchmark's split. A method learns from `train`, chooses on
+ * `validation`, and is reported on `test`.
+ */
+export type SplitPart = (typeof splitParts)[number];
+
 /** The number of `tasks` in a set, and the mean of each metric over them. */
 export type Accuracy = { readonly tasks: number } & Readonly<Record<string, number>>;
 
@@ -122,6 +133,10 @@ export type Summary = Readonly<Record<string, Accuracy>> & { readonly total: Acc
  * the text of `/out/prediction.json` is a prediction. `score` scores the
  * predictions of a run and returns its {@link Scores}. A task without a
  * prediction scores as an empty answer.
+ *
+ * `split`, if the benchmark has one, is what a method that learns from tasks
+ * needs: `partOf` gives the {@link SplitPart} of a task, and `metric`, a key of
+ * `metrics`, is the score of a task that the method maximizes.
  */
 export type Benchmark = {
   readonly name: string;
@@ -143,6 +158,10 @@ export type Benchmark = {
   readonly readFeedback: (scenario: string, dataDir: string) => Promise<readonly unknown[]>;
   readonly isPrediction: (text: string) => boolean;
   readonly score: (request: ScoreRequest) => Promise<Scores>;
+  readonly split?: {
+    readonly partOf: (task: Task) => SplitPart;
+    readonly metric: string;
+  };
 };
 
 /** Whether the telemetry of every task of `tasks` is on disk, and false for no tasks. */
