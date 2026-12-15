@@ -1,19 +1,21 @@
 /**
  * The `skills` agent: the `react` baseline with a skill library that it
  * improves itself. Claude investigates in a ReAct loop with a bash tool over
- * the telemetry and a tool to submit the answer. The scripts in `/skills`
- * persist from one task of a scenario to the next. While it is learning, the
- * model reflects after each answer: it sees the task's scoring points, if the
- * runner shows them, and adds or fixes scripts that it has checked against
- * them. With a frozen library, it uses the scripts and changes nothing.
+ * the telemetry and a tool to submit the answer. It answers OpenRCA and
+ * RCAEval tasks. The scripts in `/skills` persist from one task of a scenario
+ * to the next. While it is learning, the model reflects after each answer: it
+ * sees the runner's feedback on the task, if the runner shows it, OpenRCA's
+ * scoring points or RCAEval's root cause, and adds or fixes scripts that it has
+ * checked against it. With a frozen library, it uses the scripts and changes
+ * nothing.
  *
  * The image runs this file. It reads the task from `/task.json`, its settings
  * from the environment, and its library from `/skills`. It investigates the
  * telemetry in `/data`, and writes three files to `/out`: `prediction.json`,
- * the answer as OpenRCA prediction JSON, if it has one, written before the
- * reflection starts; `trajectory.jsonl`, one line per event as it happens;
- * and `summary.json`, how the task ended, what it cost, and how it used and
- * changed the library. The process exits with 0 whenever the loop ends, with
+ * the answer in the prediction JSON of the task's benchmark, if it has one,
+ * written before the reflection starts; `trajectory.jsonl`, one line per event
+ * as it happens; and `summary.json`, how the task ended, what it cost, and how
+ * it used and changed the library. The process exits with 0 whenever the loop ends, with
  * or without an answer, and with 1 only if the agent itself fails.
  *
  * The environment:
@@ -35,10 +37,10 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import Anthropic from "@anthropic-ai/sdk";
 import background from "../background.json" with { type: "json" };
-import { formatPrediction } from "./answer.ts";
 import { BashSession } from "./bash.ts";
 import { efforts, investigate, type Effort, type Event, type Outcome } from "./loop.ts";
 import { bash, buildPrompt, type Background, type Limits, type Prompt } from "./prompt.ts";
+import { buildRcaEvalPrompt } from "./rcaeval.ts";
 import {
   describeLibrary,
   libraryChange,
@@ -46,7 +48,7 @@ import {
   type LibraryChange,
   type SkillFile,
 } from "./skills.ts";
-import { isRecord, parseTask, type Task } from "./task.ts";
+import { parseTask, type Task } from "./task.ts";
 import { prices, type Prices } from "./usage.ts";
 
 /** The agent's settings from the environment. */
@@ -67,9 +69,10 @@ export type SkillsMode = (typeof skillsModes)[number];
 
 /**
  * How a task used and changed the library. `sawScoringPoints` says whether the
- * reflection quoted the task's scoring points. `usedInInvestigation` counts
- * the commands of the investigation that name the library's folder. `before`
- * and `after` list the library's files at the start of the task and at its end.
+ * reflection quoted the runner's feedback on the task: OpenRCA's scoring
+ * points, or RCAEval's root cause. `usedInInvestigation` counts the commands of
+ * the investigation that name the library's folder. `before` and `after` list
+ * the library's files at the start of the task and at its end.
  */
 export type SkillsSummary = LibraryChange & {
   readonly mode: SkillsMode;
@@ -80,7 +83,7 @@ export type SkillsSummary = LibraryChange & {
 };
 
 /** What `summary.json` holds. */
-export type Summary = Omit<Outcome, "causes" | "costUsd"> & {
+export type Summary = Omit<Outcome, "prediction" | "costUsd"> & {
   readonly skills: SkillsSummary;
   readonly model: string;
   readonly effort: Effort;
@@ -152,8 +155,8 @@ function positive(env: NodeJS.ProcessEnv, name: string): number | undefined {
 /**
  * What {@link runTask} needs. The shell runs in `shellCwd` with `shellEnv`,
  * and the library is the folder `skillsDir`. While learning, the agent waits
- * up to `feedbackWaitMs` after the answer for the runner to write the task's
- * scoring points to `feedbackPath`.
+ * up to `feedbackWaitMs` after the answer for the runner to write its feedback
+ * on the task to `feedbackPath`.
  */
 export type TaskRun = {
   readonly task: Task;
@@ -183,11 +186,11 @@ export async function runTask(run: TaskRun): Promise<Summary> {
   const startedAt = now();
   const { skillsDir } = run;
   const before = await readLibrary(skillsDir);
-  const prompt = buildPrompt(task, typedBackground, taskLimits, {
-    dir: skillsDir,
-    description: describeLibrary(before, skillsDir),
-    frozen,
-  });
+  const library = { dir: skillsDir, description: describeLibrary(before, skillsDir), frozen };
+  const prompt =
+    task.benchmark === "rcaeval"
+      ? buildRcaEvalPrompt(task, taskLimits, library)
+      : buildPrompt(task, typedBackground, taskLimits, library);
   const share = (value: number | undefined, part: number) =>
     value === undefined ? undefined : value * part;
   const softBudgetUsd = share(config.budgetUsd, wrapUpShare);
@@ -218,15 +221,16 @@ export async function runTask(run: TaskRun): Promise<Summary> {
     tools: prompt.tools,
     skills: before.files,
   });
-  const writePrediction = (causes: Outcome["causes"]) =>
-    writeFile(join(outDir, "prediction.json"), formatPrediction(causes));
+  const writePrediction = (prediction: string) =>
+    writeFile(join(outDir, "prediction.json"), prediction);
   let sawScoringPoints = false;
-  const onAnswer = async (causes: Outcome["causes"]) => {
-    await writePrediction(causes);
+  const onAnswer = async (prediction: string) => {
+    await writePrediction(prediction);
     if (run.feedbackPath === undefined) return undefined;
-    const scoringPoints = await readScoringPoints(run.feedbackPath, run.feedbackWaitMs ?? 20_000);
-    sawScoringPoints = scoringPoints !== undefined;
-    return scoringPoints;
+    const feedback = await readFeedback(run.feedbackPath, run.feedbackWaitMs ?? 20_000);
+    const quoted = feedback === undefined ? undefined : prompt.readFeedback(feedback);
+    sawScoringPoints = quoted !== undefined;
+    return quoted;
   };
   const shell = new BashSession({
     cwd: run.shellCwd,
@@ -239,7 +243,6 @@ export async function runTask(run: TaskRun): Promise<Summary> {
     outcome = await investigate({
       client,
       prompt,
-      task,
       shell,
       limits: taskLimits,
       log,
@@ -259,10 +262,10 @@ export async function runTask(run: TaskRun): Promise<Summary> {
   } finally {
     shell.restart();
   }
-  if (outcome.causes.length > 0) await writePrediction(outcome.causes);
+  if (outcome.prediction !== undefined) await writePrediction(outcome.prediction);
   const after = await readLibrary(skillsDir);
   const endedAt = now();
-  const { causes: _, costUsd, ...rest } = outcome;
+  const { prediction: _, costUsd, ...rest } = outcome;
   const summary: Summary = {
     ...rest,
     skills: {
@@ -292,18 +295,14 @@ export async function runTask(run: TaskRun): Promise<Summary> {
 const typedBackground: Background = background;
 
 /**
- * Waits up to `waitMs` for the runner to write `path`, and returns its scoring
- * points, or undefined if the file does not come or holds none.
+ * Waits up to `waitMs` for the runner to write `path`, and returns the JSON
+ * value in it, or undefined if the file does not come.
  */
-async function readScoringPoints(path: string, waitMs: number): Promise<string | undefined> {
+async function readFeedback(path: string, waitMs: number): Promise<unknown> {
   const until = Date.now() + waitMs;
   for (;;) {
     const text = await readFile(path, "utf8").catch(() => undefined);
-    if (text !== undefined) {
-      const feedback: unknown = JSON.parse(text);
-      const points = isRecord(feedback) ? feedback.scoringPoints : undefined;
-      return typeof points === "string" && points.trim() !== "" ? points : undefined;
-    }
+    if (text !== undefined) return JSON.parse(text);
     if (Date.now() >= until) return undefined;
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
