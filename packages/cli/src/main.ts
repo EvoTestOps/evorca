@@ -16,7 +16,10 @@
  * container per task, scores its answers, and keeps each run in
  * `data/runs/<benchmark>/<scenario>/`. In a terminal, it shows the run in the
  * view of `evorca watch` unless `--plain` asks for lines. On SIGINT or
- * SIGTERM, it stops the run and exits with 130 or 143. `evorca report` prints
+ * SIGTERM, it stops the run and exits with 130 or 143. `evorca optimize`
+ * improves the library of the `skills` agent with a method, evaluating each
+ * candidate as `evorca evaluate` does, and keeps each optimization in
+ * `data/optimizations/<benchmark>/`. `evorca report` prints
  * the summary of finished runs from those folders. `evorca watch` shows a run
  * full screen while it runs, from its folder, and follows the newest run
  * without a run ID. With the ID of a run that does not exist, it exits with
@@ -39,6 +42,7 @@ import type { Benchmark, FileProgress } from "./benchmarks.js";
 import { evaluate } from "./evaluate.js";
 import { efforts, models } from "./models.js";
 import { openrca } from "./openrca.js";
+import { methods, optimize } from "./optimize.js";
 import { rcaeval } from "./rcaeval.js";
 import { reportRuns } from "./report.js";
 import { isRunId, parseRows } from "./runs.js";
@@ -131,6 +135,98 @@ const commands = {
     });
     if (!ok) process.exitCode = 1;
   },
+  async optimize({ benchmark, scenarios, flags, runIds: _, ...dirs }: Invocation) {
+    const resume = flags.resume === undefined ? undefined : parseRunId(flags.resume, "--resume");
+    const fixed = [
+      "agent",
+      "method",
+      "scenario",
+      "rows",
+      "seed-from",
+      "test-runs",
+      "iterations",
+      "proposal-budget-usd",
+      "model",
+      "effort",
+      "task-budget-usd",
+    ] as const;
+    const kept = fixed.filter((flag) => flags[flag] !== undefined);
+    if (resume !== undefined && kept.length > 0) {
+      fail(
+        `A resumed optimization keeps its settings, so leave out ${kept.map((flag) => `--${flag}`).join(", ")}.`,
+      );
+    }
+    const method = resume === undefined ? choose(methods, flags.method, "method") : undefined;
+    const agent = resume === undefined ? choose(agents, flags.agent, "agent") : undefined;
+    const own = (["iterations", "proposal-budget-usd"] as const).filter(
+      (flag) => flags[flag] !== undefined,
+    );
+    if (own.length > 0 && method !== "meta-harness") {
+      fail(`${own.map((flag) => `--${flag}`).join(" and ")} apply only to --method=meta-harness.`);
+    }
+    const rows = flags.rows === undefined ? undefined : parseRows(flags.rows, scenarios);
+    if (typeof rows === "string") fail(rows);
+    const usd = (
+      flag: "budget-usd" | "test-budget-usd" | "task-budget-usd" | "proposal-budget-usd",
+    ) => {
+      const text = flags[flag];
+      return text === undefined ? undefined : parseUsd(text, `--${flag}`);
+    };
+    const counted = (flag: "max-metric-calls" | "test-runs" | "jobs" | "iterations") => {
+      const text = flags[flag];
+      return text === undefined ? undefined : parseCount(text, `--${flag}`);
+    };
+    const jobs = counted("jobs");
+    if (jobs !== undefined && jobs > 4) fail("--jobs takes at most 4 for evorca optimize.");
+    const budgets = Object.fromEntries(
+      Object.entries({
+        usd: usd("budget-usd"),
+        testUsd: usd("test-budget-usd"),
+        metricCalls: counted("max-metric-calls"),
+      }).filter(([, value]) => value !== undefined),
+    );
+    const methodOptions = Object.fromEntries(
+      Object.entries({
+        iterations: counted("iterations"),
+        proposalBudgetUsd: usd("proposal-budget-usd"),
+      }).filter(([, value]) => value !== undefined),
+    );
+    const stop = new AbortController();
+    const signals = stopOnSignals(() => {
+      console.error("\nStopping. Press ctrl+c again to stop at once.");
+      stop.abort();
+    });
+    const ok = await optimize({
+      ...dirs,
+      optimizationsDir: optimizationsDirOf(benchmark.name),
+      benchmark,
+      scenarios,
+      agent,
+      method,
+      methodOptions,
+      rows,
+      resume,
+      seedFrom:
+        flags["seed-from"] === undefined
+          ? undefined
+          : parseRunId(flags["seed-from"], "--seed-from"),
+      budgets,
+      testRepeats: counted("test-runs"),
+      jobs,
+      model: flags.model === undefined ? undefined : choose(models, flags.model, "model"),
+      effort: flags.effort === undefined ? undefined : chooseEffort(flags.effort),
+      taskBudgetUsd: usd("task-budget-usd"),
+      seed: readSeed(),
+      apiKey,
+      upstreamUrl: readUpstreamUrl(),
+      signal: stop.signal,
+    }).finally(() => {
+      signals.release();
+      const stopSignal = signals.received();
+      if (stopSignal !== undefined) process.exit(stopSignal === "SIGINT" ? 130 : 143);
+    });
+    if (!ok) process.exitCode = 1;
+  },
   async report({ benchmark, scenarios, runIds, runsDir }: Invocation) {
     if (!(await reportRuns({ benchmark, scenarios, runIds, runsDir }))) process.exitCode = 1;
   },
@@ -150,6 +246,7 @@ const runIdCounts: Readonly<Record<keyof typeof commands, readonly [min: number,
   fetch: [0, 0],
   reproduce: [0, 0],
   evaluate: [0, 0],
+  optimize: [0, 0],
   report: [1, Infinity],
   watch: [0, 1],
 };
@@ -165,6 +262,15 @@ const usage = [
   "                [--skills-mode=<learning|frozen>] [--plain]",
   "       evorca evaluate --benchmark=<benchmark> --resume=<run id> [--scenario=<scenario>...]",
   "                [--jobs=<count>] [--budget-usd=<dollars>] [--plain]",
+  "       evorca optimize --benchmark=<benchmark> --agent=<agent> --method=<method>",
+  "                [--scenario=<scenario>...]",
+  "                --budget-usd=<dollars> --max-metric-calls=<count> --test-budget-usd=<dollars>",
+  "                [--rows=[<scenario>:]<row>,...] [--test-runs=<count>] [--jobs=<count>]",
+  "                [--iterations=<count>] [--proposal-budget-usd=<dollars>]",
+  "                [--seed-from=<optimization id>] [--model=<model>]",
+  "                [--effort=<effort>] [--task-budget-usd=<dollars>]",
+  "       evorca optimize --benchmark=<benchmark> --resume=<optimization id> [--jobs=<count>]",
+  "                [--budget-usd=<dollars>] [--max-metric-calls=<count>] [--test-budget-usd=<dollars>]",
   "       evorca report --benchmark=<benchmark> [--scenario=<scenario>...] <run id>...",
   "       evorca watch --benchmark=<benchmark> [--scenario=<scenario>...] [<run id>]",
 ].join("\n");
@@ -220,6 +326,10 @@ function dirsOf(benchmark: string) {
   };
 }
 
+function optimizationsDirOf(benchmark: string): string {
+  return fileURLToPath(new URL(`../../../data/optimizations/${benchmark}/`, import.meta.url));
+}
+
 async function printProgress(progress: AsyncIterable<FileProgress>) {
   try {
     for await (const { status, path, bytes, sha256 } of progress) {
@@ -245,6 +355,14 @@ type Flags = {
   readonly "budget-usd"?: string | undefined;
   readonly "task-budget-usd"?: string | undefined;
   readonly plain?: boolean | undefined;
+  readonly method?: string | undefined;
+  readonly scenario?: readonly string[] | undefined;
+  readonly "seed-from"?: string | undefined;
+  readonly "test-runs"?: string | undefined;
+  readonly "test-budget-usd"?: string | undefined;
+  readonly "max-metric-calls"?: string | undefined;
+  readonly iterations?: string | undefined;
+  readonly "proposal-budget-usd"?: string | undefined;
 };
 
 function parseCommandLine() {
@@ -267,6 +385,13 @@ function parseCommandLine() {
         "budget-usd": { type: "string" },
         "task-budget-usd": { type: "string" },
         plain: { type: "boolean" },
+        method: { type: "string" },
+        "seed-from": { type: "string" },
+        "test-runs": { type: "string" },
+        "test-budget-usd": { type: "string" },
+        "max-metric-calls": { type: "string" },
+        iterations: { type: "string" },
+        "proposal-budget-usd": { type: "string" },
       },
     });
   } catch (error: unknown) {

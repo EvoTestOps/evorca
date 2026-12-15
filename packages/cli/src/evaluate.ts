@@ -794,7 +794,8 @@ function newRunId(agent: AgentName): string {
   return `${new Date().toISOString().replace(/[-:]|\.\d+/g, "")}-${agent}`;
 }
 
-async function gitState(dir: string): Promise<GitState> {
+/** The commit of the checkout that holds `dir`, and whether it has uncommitted changes. */
+export async function gitState(dir: string): Promise<GitState> {
   const git = async (...args: string[]) => (await run("git", ["-C", dir, ...args])).stdout.trim();
   return {
     commit: await git("rev-parse", "HEAD"),

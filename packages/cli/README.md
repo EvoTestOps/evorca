@@ -9,6 +9,7 @@ The `evorca` command. From the repository root, `pnpm evorca` runs it without a 
 - `evorca fetch`, which downloads the answer keys and the telemetry of a benchmark's scenarios into `data/benchmarks/<benchmark>/<scenario>/` at the repository root, or reads them from dataset archives on disk.
 - `evorca reproduce`, which downloads only the answer keys and checks that evorca reproduces the scores that a benchmark publishes. It keeps the scorer's checkout and environment in `.cache/` at the repository root.
 - `evorca evaluate`, which runs an agent from `agents/` on a benchmark's scenarios, one Docker container per task and several tasks at a time, scores the answers, and keeps each run in `data/runs/<benchmark>/<scenario>/` at the repository root. A run that stops can resume from its last finished task. `--runs` repeats a run with the same settings. An agent that calls a model reaches the Anthropic API only through a proxy that holds the API key and the budgets.
+- `evorca optimize`, which improves the skill library of an agent that keeps skills, such as `skills`, with a method, Meta-Harness, on the train and validation tasks of a benchmark's split, evaluating each candidate with `evorca evaluate`, and then tests the seed and the best candidate on the test tasks. It keeps each optimization in `data/optimizations/<benchmark>/` at the repository root, and a stopped optimization resumes without paying for a result again.
 - `evorca report`, which prints the mean, the spread, the cost, and the wall time of finished runs from their folders.
 - `evorca watch`, which shows a run full screen while it runs: its progress, each task as a dot, and the commands, output, and reasoning of one task's agent. It reads the run folder and never changes the run.
 - Two benchmarks, `openrca` through [`@evorca/openrca`](../openrca/README.md) and `rcaeval` through [`@evorca/rcaeval`](../rcaeval/README.md). The commands, the shell, and the view run a benchmark through the `Benchmark` of `src/benchmarks.ts`. `src/openrca.ts` and `src/rcaeval.ts` give those of `openrca` and `rcaeval`, and the `benchmarks` table in `src/main.ts` names them. The shell's `/benchmark` runs `openrca` only. A `Benchmark` may also have a `split`: the train, validation, or test part of each task, and the metric of a task that a method which learns from tasks maximizes. `openrca` has the split of [`@evorca/openrca`](../openrca/README.md#split-the-tasks) and maximizes the partial score. `rcaeval` has the split of [`@evorca/rcaeval/scoring`](../rcaeval/README.md#split-the-cases) and maximizes Avg@5.
@@ -35,6 +36,15 @@ evorca evaluate --benchmark=<benchmark> --agent=<agent> [--scenario=<scenario>..
                 [--skills-mode=<learning|frozen>] [--plain]
 evorca evaluate --benchmark=<benchmark> --resume=<run ID> [--scenario=<scenario>...]
                 [--jobs=<count>] [--budget-usd=<dollars>] [--plain]
+evorca optimize --benchmark=<benchmark> --agent=<agent> --method=<method>
+                [--scenario=<scenario>...] --budget-usd=<dollars> --max-metric-calls=<count> --test-budget-usd=<dollars>
+                [--rows=[<scenario>:]<row>,...] [--test-runs=<count>] [--jobs=<count>]
+                [--iterations=<count>] [--proposal-budget-usd=<dollars>]
+                [--seed-from=<optimization ID>] [--model=<model>] [--effort=<effort>]
+                [--task-budget-usd=<dollars>]
+evorca optimize --benchmark=<benchmark> --resume=<optimization ID> [--jobs=<count>]
+                [--budget-usd=<dollars>] [--max-metric-calls=<count>]
+                [--test-budget-usd=<dollars>]
 evorca report --benchmark=<benchmark> [--scenario=<scenario>...] <run ID>...
 evorca watch --benchmark=<benchmark> [--scenario=<scenario>...] [<run ID>]
 ```
@@ -52,9 +62,10 @@ evorca watch --benchmark=<benchmark> [--scenario=<scenario>...] [<run ID>]
 - `--budget-usd` caps what the run spends on the model, in US dollars, and defaults to 50. `--task-budget-usd` caps what each task spends and defaults to 2.
 - The four model flags apply only to an agent that calls a model.
 - `--resume` continues the run with that ID. The run keeps its agent, seed, rows, and model settings. `--jobs` and `--budget-usd` can change. With `--scenario`, the command resumes only those scenarios of the run. Resuming one run of a `--runs` series finishes the whole series.
+- `evorca optimize` takes `--agent`, an agent that keeps skills, `--method`, `meta-harness`, and three budgets, and the `--rows`, `--jobs`, and model flags of `evorca evaluate`. `--resume` continues an optimization. See [Optimize the skill library](#optimize-the-skill-library) for these and its other flags.
 - `evorca report` takes one or more run IDs. With `--scenario`, it reports only those scenarios.
 - `evorca watch` takes one run ID or none. Without one, it follows the newest run in the folders of the scenarios.
-- `EVORCA_SEED`, a non-negative integer in the environment, sets the seed of `evorca evaluate`. Without it, the command picks a seed and prints it, or uses the seed of the run it resumes.
+- `EVORCA_SEED`, a non-negative integer in the environment, sets the seed of `evorca evaluate`, and of every evaluation of `evorca optimize`. Without it, the command picks a seed and prints it, or uses the seed of the run it resumes.
 - `ANTHROPIC_API_KEY` in the environment is the API key for an agent that calls a model. `pnpm evorca` reads it from `.env` at the repository root if the file exists. The command removes it from its environment before it starts any process.
 - `EVORCA_UPSTREAM_URL` replaces `https://api.anthropic.com` as the API that the model proxy calls, such as with a mock in a test.
 
@@ -396,6 +407,80 @@ At first the feed shows the live task: the running task on the lowest row, or el
 On a small terminal the view shows less: the footer goes under 20 rows, and the keys and the dots under 16 rows, and a narrow task line drops its time and cost.
 
 `evorca watch` reads the folder of the run once a second and never writes to it. It reads each growing file from where the last read stopped, and it waits for the end of a line that the agent is still writing. A task is running from when its folder appears until `run.json` records its outcome, so a task of a run that crashed shows as running. To count the tasks of a run that covers every row, it reads the tasks from the benchmark's data, such as `query.csv` without its scoring points.
+
+## Optimize the skill library
+
+`evorca optimize` improves the library of an agent that keeps skills, such as [`skills`](../../agents/skills/README.md), with a method, on the train and validation tasks of a benchmark's split, and then tests the result on the test tasks:
+
+```sh
+pnpm evorca optimize --benchmark=openrca --scenario=telecom --agent=skills --method=meta-harness \
+  --budget-usd=150 --max-metric-calls=400 --test-budget-usd=80
+```
+
+The method learns from the train tasks and chooses on the validation tasks. It never sees a test task. The benchmark must have a split, as `openrca` and `rcaeval` have. `--rows` keeps only some rows of each scenario, each in its own part, so `--rows=0,1,2,16,17,18,22,23,24` on `telecom` gives a pilot with three tasks in each part.
+
+The command evaluates every candidate library with a frozen `evorca evaluate` run of the agent, one run per batch of tasks of a candidate, in Docker, behind the model proxy, with a budget. The runs land in `data/runs/<benchmark>/<scenario>/`, like any other run, and run `--jobs` tasks at a time, 2 by default and at most 4. A frozen run can run several tasks at once, because no task changes the library. Each library lands in `data/runs/<benchmark>/<scenario>/00000000T000000Z-library-<hash>/skills/`, named by the SHA-256 of its files, which is what `--skills-from` reads.
+
+Three budgets are required. `--budget-usd` caps the optimizing phase: the evaluations on train and validation tasks, and the method's own model calls. `--max-metric-calls` caps the train and validation tasks that the optimizing phase runs. A result already on disk costs neither. `--test-budget-usd` caps the test phase. `--task-budget-usd`, `--model`, and `--effort` work as for `evorca evaluate`.
+
+When the method is done, or the optimizing phase's budget runs out, the command tests the seed library, `LESSONS.md` that says there are no lessons yet, and the best candidate. The best candidate has the highest mean of the benchmark's metric, the partial score for `openrca` and Avg@5 for `rcaeval`, over the validation tasks, the seed included, and the lower ID wins a tie. Each runs on the test tasks `--test-runs` times, 3 by default, one run at a time. The command prints the mean of each run, the cost of each phase, and, for each of the two, the `evorca report` command that prints the table of its runs.
+
+Each model call of a method goes through a model proxy of its own, with the model, the effort, and the prices of the evaluations, and counts toward `--budget-usd`. Its requests go to `requests.jsonl` in the proposal's folder. The calls use prompt caching: the instructions that stay the same go first, with a cache breakpoint, and in a conversation a second breakpoint caches everything before the newest turn. The evaluations run one candidate's tasks back to back.
+
+To stop, press ctrl+c. The command stops the evaluation that is running as `evorca evaluate` does, and prints the command that resumes it:
+
+```sh
+pnpm evorca optimize --benchmark=openrca --resume=20261215T101500Z-meta-harness
+```
+
+The resume first finishes the evaluation that was running, by resuming its run. It never runs a task again for a candidate that has a result on it, and a method that asks for one gets the result on disk. A proposal that was running when the command stopped counts what its `requests.jsonl` says it spent, and the method proposes again. A resume takes `--budget-usd`, `--max-metric-calls`, `--test-budget-usd`, and `--jobs`, and keeps every other setting. If a budget stopped the optimizing phase and no test has started, raising that budget resumes the optimizing phase. To finish a test that spent its budget, resume with a larger `--test-budget-usd`. The command refuses to resume if the agent's image changed.
+
+`--seed-from=<optimization ID>` reuses the seed's finished evaluations from an earlier optimization of the same split, with the same agent image and model settings. Every evaluation in `optimization.json` names its run, so a command that reads runs, such as `evorca report`, can take the test runs of the seed and of the best candidate. So two methods compare against one set of seed runs, paid once.
+
+Before it spends anything, the command exits with code 1 if `--method` or a budget is missing, if the benchmark has no split, if a part of the split has no tasks, if the data is missing, if there is no API key, or if Docker does not answer. It stops with an error if the seed's first evaluation answers none of its tasks, each ending with `nonzero-exit` or `invalid-prediction`, because then the agent cannot read the benchmark's tasks.
+
+### Meta-Harness
+
+`--method=meta-harness` follows Algorithm 1 of [Meta-Harness](https://arxiv.org/abs/2603.28052), with the library as the harness. It evaluates the seed on the train and validation tasks. Then, in each of `--iterations` iterations, 10 by default, a proposer reads a workspace with the library, the scores, and the execution traces of every earlier candidate, and writes a new library. A library that passes the interface check runs on the train and validation tasks, in one run, and joins the history. The proposer chooses which candidates to build on, because the paper imposes no rule for that.
+
+The proposer is the run's model in a tool loop of the command, with tools that list, read, and search the workspace and write only in `new/`, and a `finish` tool. A proposal may make up to 80 model calls and spend `--proposal-budget-usd`, 5 by default. The workspace, `method/` in the optimization's folder, holds `history/candidate-<NNN>/` for each candidate that ran on every train task: its `library/`, its `scores.json`, and a folder for each train task with the agent's `task.json`, `prediction.json`, `trajectory.jsonl`, and `summary.json`, and the benchmark's `feedback.json`. It holds no validation or test task. The interface check refuses a library without files, with more than 50 files, a file over 64 KiB, more than 256 KiB in all, a path that is not a plain relative path, or the files of an earlier candidate.
+
+It differs from the paper in these ways:
+
+- The proposer is the run's model in a tool loop with file tools, not Claude Code with Opus 4.6. It cannot run code, so it cannot test a script.
+- The proposer sees the train tasks only, and the best candidate is chosen on the validation tasks. The paper's proposer sees the search set that it is scored on.
+- One proposal per iteration. The paper proposes two or more.
+- One objective, the benchmark's metric. The paper keeps a Pareto front of accuracy and context tokens.
+- One seed, the empty library.
+
+### Read an optimization
+
+Each optimization lands in `data/optimizations/<benchmark>/<optimization ID>/`. The ID is the start time in UTC and the method, such as `20261215T101500Z-meta-harness`:
+
+```text
+<optimization ID>/
+  optimization.json   the record
+  proposals/<NNN>/
+    requests.jsonl    each model request of the proposal
+    transcript.jsonl  the proposer's responses and tool calls, for meta-harness
+  method/             the method's own files, such as the Meta-Harness workspace
+```
+
+The command rewrites `optimization.json` after every step, in the way of `run.json`. It holds:
+
+- `id`, `method`, and the method's `options`.
+- `benchmark`, `scenarios`, the `metric` that the method maximizes, and the `split`: the train, validation, and test rows of each scenario.
+- `agent`: the `name`, the `image` tag, and the `imageId`.
+- `model`: the `id`, the `effort`, the `taskBudgetUsd`, the `upstreamUrl`, and the `prices`, with the `priceTable`.
+- `jobs`, `testRepeats`, the `budgets`, the `seed` of every evaluation, `git`, `startedAt`, and `resumes`.
+- `phase`, `optimizing`, `testing`, or `done`, and `stop`, why the optimizing phase stopped: `method`, `usd`, or `metric-calls`.
+- `candidates`: the `id`, the `hash` of its files, the `library` folder's run ID, the `parents`, the `proposal` that wrote it, and the `files`.
+- `evaluations`: the `candidate`, the `purpose`, `search` or `test`, the test `repeat`, the `items`, the `runId`, the `results`, and the `usage`. A result has the task's `scenario` and `row`, its `outcome`, its `metrics`, its `costUsd`, and its `runId`. `results` is `null` until every task of the run has an outcome that no budget caused.
+- `proposals`: the `status`, `running`, `ended`, or `abandoned`, the `parents`, the `text` of the answer, the proposed `files`, the `problems` that kept them from running, the `log` folder, and the `usage`.
+- `events`: the method's own log.
+- `best`: the best candidate so far.
+- `usage`: the usage of each phase, `search`, `proposals`, and `test`, with `cacheReadShare`, the share of input tokens that the prompt cache served. `inputTokens` counts the input that no cache served.
+- `endedAt`, or `null` until the test is done.
 
 ## Run an agent in a container
 
