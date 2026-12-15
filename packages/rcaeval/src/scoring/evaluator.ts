@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { faults, isFault, pinnedCases, type Answer, type Fault } from "../catalog.js";
+import { isFault, pinnedCases, type Answer, type Fault } from "../catalog.js";
 import { readCase, type CaseView } from "../cases.js";
 import { casePath, isCaseId, type CaseId, type RcaEvalScenario } from "../scenarios.js";
 import { removeOnDispose } from "../temp.js";
@@ -58,39 +58,48 @@ export type ScoredCase = {
 
 /**
  * The scores of a predictions file. `predicted` counts the cases with a line in
- * the file. `total` is the accuracy over every case, and `byFault` over the
- * cases of each fault.
+ * the file. `total` is the accuracy over every scored case, and `byFault` over
+ * the scored cases of each fault, for each fault that they have.
  */
 export type Score = {
   readonly predicted: number;
   readonly total: Accuracy;
-  readonly byFault: Readonly<Record<Fault, Accuracy>>;
+  readonly byFault: Readonly<Partial<Record<Fault, Accuracy>>>;
   readonly cases: readonly ScoredCase[];
 };
 
 /**
  * Scores the predictions file at `predictionsPath`, as `writePredictions`
- * writes it, against every case of `scenario`. A case without a line in the
- * file counts as a miss.
+ * writes it, against the cases `cases` of `scenario`, or against every case of
+ * `scenario` without `cases`. A case without a line in the file counts as a
+ * miss.
  *
  * @throws Error with the evaluator's output if the evaluator rejects the file,
- *   such as for a line with a case id that `scenario` does not have, or if a
- *   case's directory in `dataDir` cannot be read.
+ *   such as for a line with a case id that it does not score, if `cases` names
+ *   a case that `scenario` does not have, or if a case's directory in `dataDir`
+ *   cannot be read.
  */
 export async function scoreWithOfficialEvaluator({
   predictionsPath,
   scenario,
   dataDir,
   cacheDir,
+  cases,
 }: {
   readonly predictionsPath: string;
   readonly scenario: RcaEvalScenario;
   readonly dataDir: string;
   readonly cacheDir: string;
+  readonly cases?: readonly CaseId[];
 }): Promise<Score> {
+  const pinned = pinnedCases(scenario);
+  const unknown = cases?.filter((id) => !pinned.some((known) => known.case === id)) ?? [];
+  if (unknown.length > 0) throw new Error(`${scenario} has no case ${unknown.join(", ")}`);
+  const scored =
+    cases === undefined ? pinned : pinned.filter((known) => cases.includes(known.case));
   const answers = await Promise.all(
-    pinnedCases(scenario).map(async (pinned) =>
-      officialAnswer(scenario, pinned, await readCase(casePath(dataDir, scenario, pinned.case))),
+    scored.map(async (answer) =>
+      officialAnswer(scenario, answer, await readCase(casePath(dataDir, scenario, answer.case))),
     ),
   );
   await using work = removeOnDispose(await mkdtemp(join(tmpdir(), "evorca-rcaeval-")));
@@ -151,11 +160,11 @@ function parseScore(scenario: RcaEvalScenario, summary: unknown, cases: unknown[
     predicted: count(predicted, `${source}: n_predicted`),
     total: accuracyOf(service, `${source}: service`),
     byFault: Object.fromEntries(
-      faults.map((fault) => [
-        fault,
-        accuracyOf(record(byFault, source)[fault], `${source}: service_by_fault.${fault}`),
-      ]),
-    ) as Record<Fault, Accuracy>,
+      Object.entries(record(byFault, source)).map(([fault, accuracy]) => {
+        if (!isFault(fault)) throw new Error(`${source}: service_by_fault.${fault}`);
+        return [fault, accuracyOf(accuracy, `${source}: service_by_fault.${fault}`)];
+      }),
+    ),
     cases: cases.map((value, row) => {
       const where = `The evaluator's result for case ${row}`;
       const { case_id: id, fault, service_rank: rank } = record(value, where);

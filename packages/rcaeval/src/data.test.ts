@@ -95,4 +95,31 @@ describe.skipIf(!existsSync(join(dataDir, "re2-ob")))("the re2-ob data", () => {
     expect(missing.total).toEqual(none);
     expect(missing.cases.every(({ rank }) => rank === undefined)).toBe(true);
   }, 300_000);
+
+  it("scores only the cases that it names, and each fault that they have", async () => {
+    const work = await mkdtemp(join(tmpdir(), "rcaeval-"));
+    onTestFinished(() => rm(work, { recursive: true }));
+    const named = answers.slice(0, 7);
+    const predictions = new Map<CaseId, Prediction>(
+      named.map(({ case: id, service }) => [id, { ranking: [service] }]),
+    );
+    const predictionsPath = join(work, "predictions.jsonl");
+    await writeFile(predictionsPath, writePredictions(predictions));
+
+    const score = await scoreWithOfficialEvaluator({
+      predictionsPath,
+      scenario: "re2-ob",
+      dataDir,
+      cacheDir,
+      cases: named.map((answer) => answer.case),
+    });
+
+    expect(score.total).toEqual({ cases: 7, ac1: 1, ac3: 1, ac5: 1, avg5: 1 });
+    expect(score.cases.map((scored) => scored.case)).toEqual(named.map((answer) => answer.case));
+    const counts = Map.groupBy(named, (answer) => answer.fault);
+    expect(Object.keys(score.byFault).sort()).toEqual([...counts.keys()].sort());
+    for (const [fault, cases] of counts) {
+      expect(score.byFault[fault]?.cases).toBe(cases.length);
+    }
+  }, 300_000);
 });
