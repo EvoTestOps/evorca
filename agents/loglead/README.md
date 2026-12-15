@@ -1,18 +1,19 @@
 # @evorca/agent-loglead
 
-The `loglead` agent is the [`react`](../react/README.md) agent with the tools of the [LogLead](https://github.com/EvoTestOps/LogLead) MCP server. Claude investigates the telemetry in a ReAct loop with a bash tool, analyses the logs with LogLead's tools, and reports the root causes with a `submit_answer` tool. The prompt tells the model to analyse logs with LogLead and not with bash, and the agent records every tool call, so a run shows how far the model followed that instruction.
+The `loglead` agent is the [`react`](../react/README.md) agent with the tools of the [LogLead](https://github.com/EvoTestOps/LogLead) MCP server. It answers OpenRCA and RCAEval tasks. Claude investigates the telemetry in a ReAct loop with a bash tool, analyses the logs with LogLead's tools, and reports the answer with a `submit_answer` tool: the root causes of an OpenRCA task, or a ranking of the candidate services of an RCAEval case. The prompt tells the model to analyse logs with LogLead and not with bash, and the agent records every tool call, so a run shows how far the model followed that instruction.
 
 ## Scope
 
 - Everything the `react` agent does: answering an OpenRCA task from the telemetry with shell commands, Python, pandas, and DuckDB, with the domain knowledge of RCA-Agent's prompt, and recording each task for analysis.
+- Answering an RCAEval task from the Parquet files of one case, as the [`skills`](../skills/README.md) agent does: the model submits a ranking of the candidate services, the most likely root cause first. The prompt holds the task's instruction, the candidate services, and how the ranking is scored, and none of RCA-Agent's OpenRCA background.
 - Offering the model every tool of the LogLead MCP server, each under its own name after `loglead_`, such as `loglead_open_log_root`. The agent starts `loglead-mcp` in the container for each task and talks to it over its standard input and output. The server's own guide to its tools goes in the system prompt.
-- Writing a day's logs in the form LogLead reads. OpenRCA keeps a day's logs in CSV files, and LogLead compares folders of plain log files. `/agent/log_root.py` writes one folder per time slice, with one file per component and log name. The prompt tells the model to run it first.
+- Writing the logs in the form LogLead reads. LogLead compares folders of plain log files. OpenRCA keeps a day's logs in CSV files, and `/agent/log_root.py` writes one folder per time slice, with one file per component and log name. RCAEval keeps a case's logs in `logs.parquet`, and `/agent/rcaeval_log_root.py` writes one folder per time slice, with one file per container. The prompt tells the model to run the script of its benchmark first, and, on RCAEval, to open the log root with LogLead's `raw` format, because LogLead's detection fails on the mix of formats there.
 - Counting the tool calls by tool. `stepsByTool` in `summary.json` holds the counts, and `trajectory.jsonl` holds each call with its input.
 
 ## Non-goals
 
 - Stopping the model from reading logs with bash. The prompt forbids it, and nothing enforces it, because whether the model complies is what a run measures.
-- Logs for a scenario that has none. `telecom` has no logs, so there the agent works as `react` does, at the cost of the LogLead tools' descriptions in every request.
+- Logs for a task that has none. OpenRCA's `telecom` has no logs, and neither has one case of RCAEval's `re2-tt`, so there the agent works as `react` does, at the cost of the LogLead tools' descriptions in every request.
 - Domain hints beyond RCA-Agent's prompt. The prompt is not tuned on the answer keys, and the agent never reads `query.csv` or `record.csv`.
 - Streaming, context compaction, or memory between tasks.
 - Enforcing the budget. The model proxy refuses requests past the budget. The agent only wraps up before that point.
@@ -23,8 +24,8 @@ The image runs `node src/main.ts`, as the [container contract](../../packages/cl
 
 The container needs:
 
-- `/task.json`, read-only. The agent uses the `instruction`, the `taskIndex`, and, if present, the `candidates`.
-- `/data`, read-only, the scenario's telemetry.
+- `/task.json`, read-only. Without a `benchmark` field it is an OpenRCA task, and the agent uses the `instruction`, the `taskIndex`, and, if present, the `candidates`. With `"benchmark": "rcaeval"` it is an RCAEval task, and the agent uses the `instruction` and `candidates.services`, which it needs.
+- `/data`, read-only, the scenario's telemetry for OpenRCA, or the case's folder for RCAEval.
 - `/out`, writable.
 - `/tmp`, writable, where the bash session starts. Files there count toward the container's memory.
 - A network that reaches the Messages API at `ANTHROPIC_BASE_URL`, with the key in `ANTHROPIC_API_KEY`.
@@ -43,7 +44,7 @@ The bash session gets the same environment without the `ANTHROPIC_` and `EVORCA_
 
 The agent writes three files to `/out`:
 
-- `prediction.json`, the answer as OpenRCA prediction JSON. The agent writes it when the model submits a valid answer, or, when the task ends without one, the valid fields of the last answer that the agent rejected. Without either, the file does not exist.
+- `prediction.json`, the answer as OpenRCA prediction JSON, or as `{"ranking": [...]}` for RCAEval. The agent writes it when the model submits a valid answer, or, when the task ends without one, the valid part of the last answer that the agent rejected. Without either, the file does not exist.
 - `trajectory.jsonl`, one JSON line per event: the task with the system prompt and the tools, each message to the model, each response with its usage and stop reason, each tool call with its input and output, and API errors.
 - `summary.json`, how the task ended (`stopCause`), whether the answer was submitted, the steps, the token usage, the estimated cost, the model, the effort, and the SHA-256 of the system prompt and the tools.
 

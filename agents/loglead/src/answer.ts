@@ -1,5 +1,6 @@
 /**
- * The `submit_answer` tool, and the answer that the model gives through it.
+ * The `submit_answer` tool of an OpenRCA task, and the answer that the model
+ * gives through it.
  *
  * The tool takes one root cause per failure, each with a datetime, a component,
  * and a reason, any of them null. Its schema is strict, so the API returns only
@@ -15,7 +16,8 @@
  * @module
  */
 import type Anthropic from "@anthropic-ai/sdk";
-import { isRecord, type Candidates, type Task, type TaskIndex } from "./task.ts";
+import type { Submission } from "./prompt.ts";
+import { isRecord, type Candidates, type OpenRcaTask, type TaskIndex } from "./task.ts";
 
 /** A field of a root cause. */
 export type Field = "datetime" | "component" | "reason";
@@ -115,7 +117,7 @@ export function submitAnswerTool(candidates: Candidates | undefined): Anthropic.
  * `YYYY-MM-DD HH:MM:SS` for a time that exists. With candidates, a component or
  * a reason is valid if it is one of them, and otherwise if it is not empty.
  */
-export function readAnswer(input: unknown, task: Task): Reading {
+export function readAnswer(input: unknown, task: OpenRcaTask): Reading {
   const rootCauses = isRecord(input) ? input.root_causes : undefined;
   if (!Array.isArray(rootCauses) || rootCauses.length === 0) {
     return {
@@ -182,6 +184,21 @@ function isDatetime(text: string): boolean {
   const [year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0] = parts;
   const time = Date.UTC(year, month - 1, day, hour, minute, second);
   return new Date(time).toISOString().slice(0, 19).replace("T", " ") === text;
+}
+
+/**
+ * Reads the input of a `submit_answer` call for `task` as {@link readAnswer}
+ * does, with the root causes as OpenRCA prediction JSON.
+ */
+export function readSubmission(input: unknown, task: OpenRcaTask): Submission {
+  const reading = readAnswer(input, task);
+  if (reading.valid) return { valid: true, prediction: formatPrediction(reading.causes) };
+  const { problems, partial } = reading;
+  return {
+    valid: false,
+    problems,
+    partial: partial.length > 0 ? formatPrediction(partial) : undefined,
+  };
 }
 
 /**
