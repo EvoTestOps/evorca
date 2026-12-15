@@ -1,0 +1,21 @@
+{
+  "name": "@evorca/rcaeval",
+  "version": "0.0.0",
+  "private": true,
+  "description": "RCAEval benchmark support for evorca.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "hyparquet": "^1.35.1"
+  },
+  "devDependencies": {
+    "hyparquet-writer": "^0.18.9"
+  }
+}
