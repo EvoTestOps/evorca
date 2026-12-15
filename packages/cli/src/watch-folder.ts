@@ -11,7 +11,7 @@
  */
 import { open, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { readTasks, type OpenRcaScenario } from "@evorca/openrca";
+import type { Benchmark } from "./benchmarks.js";
 import { usageOfLog } from "./models.js";
 import { isRunId, readRuns, taskDirOf, type RunRecord } from "./runs.js";
 import {
@@ -39,15 +39,16 @@ export type Frame =
     };
 
 /**
- * Where the runs are, and which to show. `runId` returns the ID of the run to
- * show, or undefined to follow the newest run in the folders of `scenarios`.
- * When a run covers several scenarios, the reader shows the one with running
- * tasks, else the first that is not scored yet, or else the last.
+ * Where the runs of `benchmark` are, and which to show. `runId` returns the ID
+ * of the run to show, or undefined to follow the newest run in the folders of
+ * `scenarios`. When a run covers several scenarios, the reader shows the one
+ * with running tasks, else the first that is not scored yet, or else the last.
  */
 export type RunFolders = {
+  readonly benchmark: Benchmark;
   readonly runsDir: string;
   readonly dataDir: string;
-  readonly scenarios: readonly OpenRcaScenario[];
+  readonly scenarios: readonly string[];
   readonly runId: () => string | undefined;
 };
 
@@ -58,7 +59,8 @@ const newestListed = 3;
  * selection picks. Calls run one after another, never at the same time.
  */
 export function readRunFolders(folders: RunFolders): (selection: Selection) => Promise<Frame> {
-  const plans = new Map<OpenRcaScenario, Promise<RunState["plan"]>>();
+  const { benchmark } = folders;
+  const plans = new Map<string, Promise<RunState["plan"]>>();
   let folder: string | undefined;
   let costs = new Map<number, { readonly tail: LineTail; readonly costUsd: number }>();
   let trajectory: { readonly row: number; readonly tail: LineTail; feed: Feed } | undefined;
@@ -86,8 +88,8 @@ export function readRunFolders(folders: RunFolders): (selection: Selection) => P
     costs = next;
 
     if (!plans.has(run.scenario)) {
-      const plan = readTasks(run.scenario, folders.dataDir).then(
-        (tasks) => tasks.map(({ row, taskIndex }) => ({ row, taskIndex })),
+      const plan = benchmark.readTasks(run.scenario, folders.dataDir).then(
+        (tasks) => tasks?.map(({ row, label }) => ({ row, label })),
         () => undefined,
       );
       plans.set(run.scenario, plan);
@@ -99,7 +101,7 @@ export function readRunFolders(folders: RunFolders): (selection: Selection) => P
       running: new Map([...costs].map(([row, { costUsd }]) => [row, costUsd])),
       scores: run.record.endedAt === null ? undefined : await readScores(run.folder),
     };
-    const board = boardOf(state);
+    const board = boardOf(state, benchmark.labelField);
     const row = selectedRow(board, selection);
     if (row === undefined) return { kind: "run", state, board, row, feed: [] };
     if (trajectory?.row !== row) {
@@ -187,7 +189,7 @@ async function locate({ runsDir, scenarios, runId }: RunFolders) {
   return unscored.find(({ running }) => running.length > 0) ?? unscored[0] ?? runs.at(-1);
 }
 
-async function runIdsIn(runsDir: string, scenarios: readonly OpenRcaScenario[]): Promise<string[]> {
+async function runIdsIn(runsDir: string, scenarios: readonly string[]): Promise<string[]> {
   const ids = await Array.fromAsync(scenarios, (scenario) =>
     readdir(join(runsDir, scenario)).catch(ifMissing([])),
   );

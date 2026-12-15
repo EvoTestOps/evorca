@@ -26,6 +26,7 @@ OpenRCA benchmark support for evorca. It reads [OpenRCA](https://github.com/micr
 
 - `openRcaScenarios` maps each scenario slug, such as `market-cloudbed-1`, to its OpenRCA system, such as `Market/cloudbed-1`. `OpenRcaScenario` is one slug. Each scenario's files live in `<dataDir>/<scenario>/`, where `dataDir` is the benchmark's data directory, `data/benchmarks/openrca` in this repository.
 - `readTasks(scenario, dataDir)` returns the tasks in `<dataDir>/<scenario>/query.csv` as `OpenRcaTask` values, in file order. A task's `TaskIndex`, `task_1` to `task_7`, decides which root cause fields the answer needs, and `difficultyOf` gives its `Difficulty`: `task_1` to `task_3` are easy, `task_4` to `task_6` are middle, and `task_7` is hard, as in OpenRCA's `main/evaluate.py`.
+- `splitOf(task)` returns the `Split` of a task, `train`, `validation`, or `test`, from the start of the time window in its instruction. It throws on an instruction whose window it cannot read. `splits` lists the parts in that order. See [Split the tasks](#split-the-tasks).
 - `openRcaCandidates` maps each scenario slug to its `Candidates`, the `components` and `reasons` that an answer can name. See [Show an agent the candidates](#show-an-agent-the-candidates).
 - `formatPrediction(diagnosis)` and `parsePrediction(raw)` convert between a `Diagnosis` and OpenRCA's prediction JSON. `parsePrediction` returns `undefined` for text that is not a valid prediction, so only `{}` parses as no causes.
 - `writePredictions(tasks, diagnoses)` returns the prediction CSV for one scenario, with one row per task in the order of `tasks`.
@@ -80,6 +81,26 @@ await writeFile("predictions.csv", writePredictions(tasks, diagnoses));
 ```
 
 A task with no entry in `diagnoses` gets the empty prediction `{}`, which scores 0.
+
+## Split the tasks
+
+A method that learns from tasks cannot be scored on the tasks it learned from, so every scenario has a fixed train, validation, and test split, and every method is reported on its test part. Each instruction names a 30-minute time window, such as `March 6, 2021, from 23:30 to March 7, 2021, at 00:00`, and a task belongs to the part in which its window starts. The split goes by window because tasks that share a window ask about the same failure, and by day so that a method learns from earlier days and is tested on later ones, as it would be in production.
+
+| Scenario          | Train                        | Validation                 | Test                | Train tasks | Validation tasks | Test tasks |
+| ----------------- | ---------------------------- | -------------------------- | ------------------- | ----------: | ---------------: | ---------: |
+| telecom           | before May 24, 2020          | May 24 and 25, 2020        | from May 26, 2020   |          16 |                6 |         29 |
+| bank              | before March 8, 2021         | March 8 and 9, 2021        | from March 10, 2021 |          43 |               21 |         72 |
+| market-cloudbed-1 | March 20, 2022, before 19:00 | March 20, 2022, from 19:00 | from March 21, 2022 |          23 |               10 |         37 |
+| market-cloudbed-2 | March 20, 2022, before 19:00 | March 20, 2022, from 19:00 | from March 21, 2022 |          24 |                8 |         46 |
+
+No bank window starts on March 8, 2021. In telecom the parts are rows 0 to 15, 16 to 21, and 22 to 50 of `query.csv`. To pick the test tasks of a scenario:
+
+```ts
+import { readTasks, splitOf } from "@evorca/openrca";
+
+const tasks = await readTasks("telecom", "data/benchmarks/openrca");
+const test = tasks.filter((task) => splitOf(task) === "test");
+```
 
 ## Show an agent the candidates
 

@@ -6,6 +6,7 @@ import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { agents } from "./agents.js";
 import { noUsage } from "./models.js";
+import { openrca } from "./openrca.js";
 import type { RunRecord } from "./runs.js";
 import { readRunFolders, type Frame } from "./watch-folder.js";
 import {
@@ -69,6 +70,7 @@ async function open(
   );
   if (run !== null) await folder.writeRun(run);
   const real = readRunFolders({
+    benchmark: openrca,
     runsDir: folder.runsDir,
     dataDir,
     scenarios: ["telecom"],

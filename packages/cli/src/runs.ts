@@ -8,23 +8,22 @@
 import { readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { openRcaScenarios, type OpenRcaScenario, type TaskIndex } from "@evorca/openrca";
-import type { pinnedInputs } from "@evorca/openrca/scoring";
 import type { Agent, AgentName, Outcome, SkillsPhase } from "./agents.js";
 import { isRecord, type Effort, type ModelId, type ModelUsage, type Prices } from "./models.js";
 
 /**
- * What `run.json` records about one task. `exitCode` is null after a timeout,
- * when a signal ended the `docker run` client, or when the task never started.
- * `usage` is null unless the agent calls a model.
+ * What `run.json` records about one task. After `row` comes the task's label,
+ * in the field that the benchmark's `labelField` names. `exitCode` is null
+ * after a timeout, when a signal ended the `docker run` client, or when the
+ * task never started. `usage` is null unless the agent calls a model.
  */
 export type TaskRecord = {
   readonly row: number;
-  readonly taskIndex: TaskIndex;
   readonly outcome: Outcome;
   readonly exitCode: number | null;
   readonly seconds: number;
   readonly usage: ModelUsage | null;
+  readonly [labelField: string]: unknown;
 };
 
 /**
@@ -68,8 +67,10 @@ export type Versions = {
 };
 
 /**
- * What `run.json` records about the run of one agent on one scenario. `series`
- * is missing unless the run is one of several that `--runs` started. `rows` is
+ * What `run.json` records about the run of one agent on one scenario of a
+ * benchmark. `series` is missing unless the run is one of several that
+ * `--runs` started, and `skills` unless its agent keeps skills.
+ * `pinnedInputs` is what the benchmark pins. `rows` is
  * null when the run covers every task. `model` and `budgetUsd`, the model budget
  * of the whole run over all its scenarios, are null unless the agent calls a
  * model. `jobs` and `budgetUsd` hold the values of the latest session.
@@ -79,8 +80,8 @@ export type Versions = {
  */
 export type RunRecord = {
   readonly runId: string;
-  readonly benchmark: "openrca";
-  readonly scenario: OpenRcaScenario;
+  readonly benchmark: string;
+  readonly scenario: string;
   readonly series?: Series;
   readonly agent: AgentRecord;
   readonly skills?: SkillsPhase;
@@ -90,7 +91,7 @@ export type RunRecord = {
   readonly budgetUsd: number | null;
   readonly jobs: number;
   readonly git: GitState;
-  readonly pinnedInputs: typeof pinnedInputs;
+  readonly pinnedInputs: unknown;
   readonly versions: Versions;
   readonly startedAt: string;
   readonly resumes: readonly {
@@ -103,11 +104,6 @@ export type RunRecord = {
   readonly abandoned: readonly { readonly row: number; readonly usage: ModelUsage }[];
   readonly usage: ModelUsage | null;
 };
-
-/** Every OpenRCA scenario, in the order of `openRcaScenarios`. */
-export const allScenarios = Object.keys(openRcaScenarios).filter(
-  (scenario): scenario is OpenRcaScenario => Object.hasOwn(openRcaScenarios, scenario),
-);
 
 /** Whether `text` has the form of a run ID, such as `20261117T121537Z-random`. */
 export function isRunId(text: string): boolean {
@@ -129,9 +125,9 @@ export function skillsDirOf(runDir: string): string {
 
 /**
  * The rows that a run covers in each scenario that it does not cover whole,
- * counted from 0 in the scenario's `query.csv`.
+ * counted from 0 in the scenario's list of tasks.
  */
-export type Rows = ReadonlyMap<OpenRcaScenario, readonly number[]>;
+export type Rows = ReadonlyMap<string, readonly number[]>;
 
 /**
  * Parses the values of `--rows` for a run of `scenarios`. A value such as
@@ -141,11 +137,8 @@ export type Rows = ReadonlyMap<OpenRcaScenario, readonly number[]>;
  * scenario's rows in order, or the problem if a value has another form, names
  * a scenario outside `scenarios`, or gives a row that is already given.
  */
-export function parseRows(
-  values: readonly string[],
-  scenarios: readonly OpenRcaScenario[],
-): Rows | string {
-  const named = new Map<OpenRcaScenario, Set<number>>();
+export function parseRows(values: readonly string[], scenarios: readonly string[]): Rows | string {
+  const named = new Map<string, Set<number>>();
   const others = new Set<number>();
   for (const value of values) {
     const [, name, list] = /^(?:([a-z0-9-]+):)?(\d+(?:,\d+)*)$/.exec(value) ?? [];
@@ -273,9 +266,9 @@ export async function writeJson(path: string, value: unknown): Promise<void> {
 export async function readRuns(
   runsDir: string,
   runId: string,
-  scenarios: readonly OpenRcaScenario[],
-): Promise<Map<OpenRcaScenario, RunRecord>> {
-  const runs = new Map<OpenRcaScenario, RunRecord>();
+  scenarios: readonly string[],
+): Promise<Map<string, RunRecord>> {
+  const runs = new Map<string, RunRecord>();
   for (const scenario of scenarios) {
     const text = await readFile(join(runsDir, scenario, runId, "run.json"), "utf8").catch(
       (error: unknown) => {

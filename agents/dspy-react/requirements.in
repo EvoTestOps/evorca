@@ -1,0 +1,5 @@
+dspy==3.5.0
+duckdb==2.0.0
+numpy==2.5.4
+pandas==3.1.0
+pytz==2026.6
