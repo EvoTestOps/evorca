@@ -149,13 +149,13 @@ describe("boardOf", () => {
     expect(board.map((task) => task.row)).toEqual([1, 4]);
   });
 
-  it("shows the tasks it knows of when the plan is missing", () => {
+  it("shows the tasks it knows of when the plan is missing, labeled by their records", () => {
     const state = stateOf({ tasks: [taskRecord(4, "answered", 9)], running: new Map([[7, 0]]) });
     const board = boardOf({ ...state, plan: undefined });
 
-    expect(board.map((task) => [task.row, task.state.kind])).toEqual([
-      [4, "done"],
-      [7, "running"],
+    expect(board.map((task) => [task.row, task.taskIndex, task.state.kind])).toEqual([
+      [4, "task_2", "done"],
+      [7, undefined, "running"],
     ]);
   });
 });
