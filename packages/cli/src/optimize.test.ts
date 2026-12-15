@@ -3,7 +3,7 @@ import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { Benchmark, Task } from "./benchmarks.js";
 import { noUsage } from "./models.js";
 import type { OptimizationRecord } from "./optimization.js";
@@ -306,6 +306,34 @@ describe("optimize", () => {
 
     expect(await optimize(await request({ benchmark: unsplit }), runner)).toBe(false);
     expect(calls).toEqual([]);
+  });
+
+  it("refuses an agent that keeps no skills before it spends anything", async () => {
+    const { calls, runner } = fakeRunner();
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    onTestFinished(() => error.mockRestore());
+
+    expect(await optimize(await request({ agent: "react" }), runner)).toBe(false);
+    expect(calls).toEqual([]);
+    expect(error).toHaveBeenCalledWith(expect.stringContaining("an agent that keeps skills"));
+  });
+
+  it("refuses to resume once the agent's image changed", async () => {
+    const asked = await request({ budgets: { usd: 10, testUsd: 10, metricCalls: 0 } });
+    const { runner } = fakeRunner();
+    expect(await optimize(asked, runner)).toBe(true);
+    const { id } = await recordIn(asked.optimizationsDir);
+
+    const rebuilt: Runner = {
+      ...runner,
+      image: async () => ({ tag: "evorca-agent-skills:other", id: "sha256:other" }),
+    };
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    onTestFinished(() => error.mockRestore());
+    expect(await optimize({ ...asked, resume: id }, rebuilt)).toBe(false);
+    expect(error).toHaveBeenCalledWith(
+      expect.stringContaining("The skills agent changed since optimization"),
+    );
   });
 
   it("stops when the seed answers none of its tasks", async () => {
