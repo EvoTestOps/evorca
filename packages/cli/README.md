@@ -279,7 +279,7 @@ To print the summary of finished runs again, name their run IDs:
 pnpm evorca report --benchmark=openrca --scenario=telecom 20261118T062557Z-react-1 20261118T062557Z-react-2
 ```
 
-`evorca report` reads only `run.json` and `scores.json`, and never scores again. It leaves out each run that a resume would continue, and names it. That includes a run with `budget-exhausted` tasks, which a resume with a larger `--budget-usd` finishes. It also names each run that does not cover a scenario. If no run of a scenario is finished, it says so, prints the other scenarios, and exits with code 1. It refuses runs whose agent, rows, or model settings differ, and names each setting that differs. The seed may differ, and the runs may come from several series or from single runs. So to add five runs to the series of seeds 7 to 11, run `--runs=5` with `EVORCA_SEED=12`, then report all ten.
+`evorca report` reads only `run.json` and `scores.json`, and never scores again. It leaves out each run that a resume would continue, and names it. That includes a run with `budget-exhausted` tasks, which a resume with a larger `--budget-usd` finishes. It also names each run that does not cover a scenario. If no run of a scenario is finished, it says so, prints the other scenarios, and exits with code 1. It refuses runs whose agent, skills phase, rows, or model settings differ, and names each setting that differs. The seed may differ, and the runs may come from several series or from single runs. So to add five runs to the series of seeds 7 to 11, run `--runs=5` with `EVORCA_SEED=12`, then report all ten.
 
 ### Read a run
 

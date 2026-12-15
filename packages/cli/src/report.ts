@@ -60,6 +60,7 @@ export async function reportRuns({
     for (const other of others) {
       const problems = conflicts(other, {
         agent: first.agent,
+        skills: first.skills,
         rows: first.rows,
         model: first.model,
       });
